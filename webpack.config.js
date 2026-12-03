@@ -6,6 +6,8 @@ const CopyWebpackPlugin = require("copy-webpack-plugin");
 const HtmlWebpackPlugin = require("html-webpack-plugin");
 
 const urlDev = "https://localhost:3000/";
+// Keep the published identity stable; local debugging uses the ID in manifest.xml.
+const productionAddinId = "02f3a67a-a958-43e1-8b70-f75f88aae4fb";
 
 function getProductionUrl() {
   const value = process.env.ADDIN_BASE_URL;
@@ -111,6 +113,8 @@ module.exports = async (env = {}, options = {}) => {
               } else {
                 return content
                   .toString()
+                  .replace(/<Id>[^<]+<\/Id>/, `<Id>${productionAddinId}</Id>`)
+                  .replaceAll("Mermaid Editor (Dev)", "Mermaid Editor")
                   .split(urlDev)
                   .join(productionUrl.href.replace(/&/g, "&amp;"))
                   .replace(

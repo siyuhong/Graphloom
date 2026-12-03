@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0" xmlns:ov="http://schemas.microsoft.com/office/taskpaneappversionoverrides" xsi:type="TaskPaneApp">
-  <Id>02f3a67a-a958-43e1-8b70-f75f88aae4fb</Id>
-  <Version>1.0.0.1</Version>
+  <Id>347bf6ff-c1d1-4ebe-b8ed-fcb3b22dcec3</Id>
+  <Version>1.0.0.2</Version>
   <ProviderName>Carlos'Cabin</ProviderName>
   <DefaultLocale>en-US</DefaultLocale>
-  <DisplayName DefaultValue="Mermaid Editor"/>
+  <DisplayName DefaultValue="Mermaid Editor (Dev)"/>
   <Description DefaultValue="Create and insert Mermaid diagrams directly in Word."/>
   <IconUrl DefaultValue="https://localhost:3000/assets/icon-32.png"/>
   <HighResolutionIconUrl DefaultValue="https://localhost:3000/assets/icon-64.png"/>
@@ -74,7 +74,7 @@
       <bt:ShortStrings>
         <bt:String id="GetStarted.Title" DefaultValue="Get started with Mermaid diagrams"/>
         <bt:String id="CommandsGroup.Label" DefaultValue="Mermaid Diagrams"/>
-        <bt:String id="TaskpaneButton.Label" DefaultValue="Mermaid Editor"/>
+        <bt:String id="TaskpaneButton.Label" DefaultValue="Mermaid Editor (Dev)"/>
       </bt:ShortStrings>
       <bt:LongStrings>
         <bt:String id="GetStarted.Description" DefaultValue="Open the Mermaid Editor from the Insert tab to design, preview, and insert diagrams into your document."/>

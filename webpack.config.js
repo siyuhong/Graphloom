@@ -134,9 +134,14 @@ module.exports = async (env = {}, options = {}) => {
     ],
     devServer: {
       hot: true,
-      headers: {
-        "Access-Control-Allow-Origin": "*",
-        "Cache-Control": "no-store",
+      headers: (req) => {
+        const headers = { "Access-Control-Allow-Origin": "*" };
+        // Office must be able to cache manifest icons to display them in the ribbon.
+        const pathname = new URL(req.url, urlDev).pathname;
+        if (!/^\/assets\/icon-\d+\.png$/.test(pathname)) {
+          headers["Cache-Control"] = "no-store";
+        }
+        return headers;
       },
       server: {
         type: "https",

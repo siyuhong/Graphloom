@@ -320,10 +320,11 @@ export async function insertDiagram(svgContent, mermaidCode, options = {}) {
     await Word.run(async (context) => {
       // Get the current selection to insert at cursor position
       const selection = context.document.getSelection();
+      let insertedRange;
       if (format === "svg") {
         // Metadata and size are embedded in the same drawing as the SVG.
         // No second selection lookup or post-insertion metadata write is needed.
-        selection.insertOoxml(ooxml, Word.InsertLocation.replace);
+        insertedRange = selection.insertOoxml(ooxml, Word.InsertLocation.replace);
       } else {
         const image = selection.insertInlinePictureFromBase64(
           pngBase64,
@@ -333,8 +334,11 @@ export async function insertDiagram(svgContent, mermaidCode, options = {}) {
         image.altTextDescription = encodeMermaidSource(mermaidCode);
         image.width = displayWidth;
         image.height = displayHeight;
+        insertedRange = image.getRange();
       }
 
+      // Advance the cursor so consecutive insertions follow document order.
+      insertedRange.select(Word.SelectionMode.end);
       await context.sync();
       console.log("Diagram successfully inserted into Word with optimized sizing");
     });

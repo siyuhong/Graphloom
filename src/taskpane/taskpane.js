@@ -1,4 +1,4 @@
-/* global Word console, document, Image, btoa, URL, Blob, FileReader */
+/* global Word console, document, Image, btoa, URL, Blob, FileReader, DOMParser */
 
 import { readSvgGeometry } from "./utils/diagramUtils";
 import { DEFAULT_PAGE_DIMENSIONS, getDiagramInsertLayout } from "./utils/diagramSizing";
@@ -204,6 +204,11 @@ async function svgToBase64Png(svgContent, layout) {
 }
 
 export async function getSelectedImageAltText() {
+  const image = await getSelectedMermaidImage(false);
+  return image?.code ?? null;
+}
+
+export async function getSelectedMermaidImage(includeIdentity = true) {
   try {
     return await Word.run(async (context) => {
       const inlinePictures = context.document.getSelection().inlinePictures;
@@ -211,7 +216,7 @@ export async function getSelectedImageAltText() {
 
       await context.sync();
 
-      if (!inlinePictures || inlinePictures.items.length === 0) {
+      if (!inlinePictures || inlinePictures.items.length !== 1) {
         return null;
       }
 
@@ -220,7 +225,24 @@ export async function getSelectedImageAltText() {
         selectedPicture.altTextTitle === MERMAID_IMAGE_TITLE &&
         selectedPicture.altTextDescription
       ) {
-        return decodeMermaidSource(selectedPicture.altTextDescription);
+        const code = decodeMermaidSource(selectedPicture.altTextDescription);
+        if (!code) {
+          return null;
+        }
+        if (!includeIdentity) {
+          return { code };
+        }
+        // Drawing IDs distinguish pictures even when their Mermaid source matches.
+        const ooxml = selectedPicture.getRange().getOoxml();
+        await context.sync();
+        // getOoxml returns a ClientResult, whose value is populated by sync.
+        const { value: xml } = ooxml;
+        const document = new DOMParser().parseFromString(xml, "application/xml");
+        const drawing = document.getElementsByTagNameNS(
+          "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
+          "docPr"
+        )[0];
+        return { id: drawing?.getAttribute("id") ?? xml, code };
       }
 
       return null;

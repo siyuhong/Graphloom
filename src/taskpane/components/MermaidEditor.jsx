@@ -29,7 +29,7 @@ import { autocompletion } from "@codemirror/autocomplete";
 import { syntaxHighlighting } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
 import { foldByIndent } from "codemirror-lang-mermaid";
-import { insertDiagram, getSelectedImageAltText } from "../taskpane";
+import { insertDiagram, getSelectedMermaidImage } from "../taskpane";
 import { readSvgGeometry, fitIntoBox } from "../utils/diagramUtils";
 import { DIAGRAM_EXAMPLES } from "../utils/diagramExamples";
 import { loadMermaidRenderer } from "../utils/mermaidRuntime";
@@ -364,8 +364,9 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
   const [isInserting, setIsInserting] = React.useState(false);
   const [insertFormat, setInsertFormat] = React.useState("png");
   const [theme, setTheme] = React.useState("default");
-  const [hasSelectedImage, setHasSelectedImage] = React.useState(false);
-  const [selectedImageCode, setSelectedImageCode] = React.useState("");
+  const codeRef = React.useRef(DEFAULT_DIAGRAM);
+  const savedDraftRef = React.useRef(null);
+  const selectedImageRef = React.useRef(null);
   const [isDragging, setIsDragging] = React.useState(false);
   const [startDragX, setStartDragX] = React.useState(0);
   const [startDragY, setStartDragY] = React.useState(0);
@@ -412,6 +413,46 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
     renderVersionRef.current += 1;
     setRenderedDiagram(null);
   }, []);
+
+  const handleCodeChange = React.useCallback(
+    (newCode) => {
+      if (newCode === codeRef.current) {
+        return;
+      }
+      codeRef.current = newCode;
+      invalidateRenderedDiagram();
+      setCode(newCode);
+    },
+    [invalidateRenderedDiagram]
+  );
+
+  const applySelectedImage = React.useCallback(
+    (image) => {
+      if (image) {
+        const normalizedCode = image.code.replace(/\r\n?/g, "\n");
+        const previous = selectedImageRef.current;
+        // Focus and duplicate selection events must preserve unsaved image edits.
+        if (previous?.id === image.id && previous?.code === normalizedCode) {
+          return;
+        }
+        if (savedDraftRef.current === null) {
+          savedDraftRef.current = codeRef.current;
+        }
+        selectedImageRef.current = { id: image.id, code: normalizedCode };
+        handleCodeChange(normalizedCode);
+        setError("");
+      } else {
+        selectedImageRef.current = null;
+        if (savedDraftRef.current !== null) {
+          const draft = savedDraftRef.current;
+          savedDraftRef.current = null;
+          handleCodeChange(draft);
+          setError("");
+        }
+      }
+    },
+    [handleCodeChange]
+  );
 
   const clearPreviewAnimationFrame = React.useCallback(() => {
     if (previewAnimationFrameRef.current) {
@@ -766,27 +807,18 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
       selectionCheckPending = false;
 
       try {
-        const mermaidCode = await getSelectedImageAltText();
+        const image = await getSelectedMermaidImage();
         if (!isMounted || selectionCheckPending) {
           return;
         }
 
-        if (mermaidCode) {
-          const normalizedCode = mermaidCode.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-          setHasSelectedImage(true);
-          setSelectedImageCode((prev) => (prev === normalizedCode ? prev : normalizedCode));
-        } else {
-          setHasSelectedImage(false);
-          setSelectedImageCode((prev) => (prev ? "" : prev));
-        }
+        applySelectedImage(image);
       } catch (error) {
         if (!isMounted || selectionCheckPending) {
           return;
         }
 
-        // If there's no selection or it's not a Mermaid image, reset state
-        setHasSelectedImage(false);
-        setSelectedImageCode((prev) => (prev ? "" : prev));
+        applySelectedImage(null);
       } finally {
         selectionCheckInProgress = false;
         if (isMounted && selectionCheckPending) {
@@ -850,7 +882,7 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
       removeSelectionChangedHandler();
       selectionCheckPending = false;
     };
-  }, [isOfficeReady]);
+  }, [isOfficeReady, applySelectedImage]);
 
   // Follow the Word theme using the same detection as the Fluent provider.
   React.useEffect(() => {
@@ -858,26 +890,11 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
     return subscribeOfficeThemeChange(() => setIsDarkOfficeTheme(isOfficeDark()));
   }, [isOfficeReady]);
 
-  const handleCodeChange = (newCode) => {
-    if (newCode === code) {
-      return;
-    }
-    invalidateRenderedDiagram();
-    setCode(newCode);
-  };
-
   const handleThemeChange = (event, data) => {
     const newTheme = data.optionValue || "default";
     if (newTheme !== theme) {
       invalidateRenderedDiagram();
       setTheme(newTheme);
-    }
-  };
-
-  const handleEditDiagram = () => {
-    if (isOfficeReady && selectedImageCode) {
-      handleCodeChange(selectedImageCode);
-      setError(""); // Clear any previous errors
     }
   };
 
@@ -1037,13 +1054,6 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
         </Text>
       )}
       <div className={styles.buttonContainer}>
-        <Button
-          appearance="secondary"
-          onClick={handleEditDiagram}
-          disabled={!isOfficeReady || !hasSelectedImage}
-        >
-          Edit Selected
-        </Button>
         <Menu
           checkedValues={{ format: [insertFormat] }}
           onCheckedValueChange={(event, data) => {

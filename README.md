@@ -95,7 +95,7 @@
 - **Live preview**: See the rendered diagram while you edit. Zoom with the mouse wheel or the zoom buttons, reset the view, and drag to pan around larger diagrams.
 - **Theme selection**: Switch between the default, forest, dark, and neutral Mermaid themes.
 - **High-quality output**: Insert high-resolution PNG or vector SVG images. Choose the format from the dropdown on the right of **Insert | Replace**.
-- **Shared re-editing**: Both PNG and SVG support re-editing. Select a picture, click **Edit Selected**, update the source, and replace it in either format.
+- **Shared re-editing**: Select a Mermaid PNG or SVG to load its source automatically, edit it, and replace it in either format. Your existing draft is saved while editing pictures and restored when you select other content. Switching pictures discards unsaved edits to the previous picture.
 
 ## Quick Start
 

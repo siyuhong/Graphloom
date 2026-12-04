@@ -1,6 +1,10 @@
 # Build output
 dist/
 test/testBuild
+native/build*/
+native/.cache/
+native/artifacts/
+.serena/
 
 # Node modules folder
 node_modules/

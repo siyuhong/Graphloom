@@ -2,9 +2,10 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 import App from "./components/App";
 import { FluentProvider, webDarkTheme, webLightTheme } from "@fluentui/react-components";
-import { isOfficeDark, subscribeOfficeThemeChange } from "./utils/officeTheme";
-import { waitForOfficeReady } from "./utils/officeRuntime";
+import { isSystemDark, subscribeSystemThemeChange } from "./utils/systemTheme";
+import { waitForNativeReady } from "./hosts/nativeRuntime";
 import { markStartup } from "./utils/startupPerformance";
+import { isNativeHost } from "./hosts/nativeBridge";
 
 /* global document, module, require */
 
@@ -14,7 +15,7 @@ const rootElement = document.getElementById("container");
 const root = rootElement ? createRoot(rootElement) : undefined;
 
 const RootApp = ({ AppComponent }) => {
-  const [isDark, setIsDark] = React.useState(isOfficeDark);
+  const [isDark, setIsDark] = React.useState(isSystemDark);
   const [officeStatus, setOfficeStatus] = React.useState("connecting");
 
   React.useLayoutEffect(() => {
@@ -25,10 +26,10 @@ const RootApp = ({ AppComponent }) => {
     let active = true;
     const initializeOffice = async () => {
       try {
-        const info = await waitForOfficeReady();
+        await waitForNativeReady();
         markStartup("office-ready");
         if (active) {
-          setOfficeStatus(info.host === "Word" ? "ready" : "unavailable");
+          setOfficeStatus("ready");
         }
       } catch {
         if (active) {
@@ -36,15 +37,16 @@ const RootApp = ({ AppComponent }) => {
         }
       }
     };
-    initializeOffice();
+    if (isNativeHost()) initializeOffice();
+    else setOfficeStatus("unavailable");
     return () => {
       active = false;
     };
   }, []);
 
   React.useEffect(() => {
-    setIsDark(isOfficeDark());
-    return subscribeOfficeThemeChange(() => setIsDark(isOfficeDark()));
+    setIsDark(isSystemDark());
+    return subscribeSystemThemeChange(() => setIsDark(isSystemDark()));
   }, [officeStatus]);
 
   return (
@@ -54,8 +56,7 @@ const RootApp = ({ AppComponent }) => {
   );
 };
 
-// Editing and preview do not need the Word host. Only document operations
-// wait for onReady; a slow handshake must not keep the entire pane blank.
+// Render the editor immediately; document actions wait for the native handshake.
 root?.render(<RootApp AppComponent={App} />);
 
 if (module.hot) {

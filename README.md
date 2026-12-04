@@ -1,38 +1,18 @@
 <p align="center">
-  <img src="assets/logo-filled.png" alt="Mermaid Word Add-in" width="120">
+  <img src="assets/logo-filled.png" alt="Mermaid Office" width="120">
 </p>
 
-<h1 align="center">Mermaid Word AddIn</h1>
-
-<p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
-  <a href="https://mermaid-word-addin.pages.dev/"><img src="https://img.shields.io/static/v1?label=Deployed%20site&message=mermaid--word--addin.pages.dev&color=2b579a" alt="Deployed site"></a>
-  <a href="https://mermaid-word-addin.pages.dev/manifest.xml"><img src="https://img.shields.io/static/v1?label=Add-in&message=Download%20manifest.xml&color=107c10" alt="Download manifest.xml"></a>
-</p>
+<h1 align="center">Mermaid Office</h1>
 
 **English** | [简体中文](README.zh-CN.md)
 
-> A Mermaid diagramming tool built for Microsoft Word: live preview and one-click insertion of high-resolution PNG or vector SVG images.
->
-> Both formats save the Mermaid source with each diagram, so you can select an image to edit it again or switch formats.
+A native Windows add-in for Word, Excel and PowerPoint. C++/ATL COM handles Office integration, while WebView2 runs the local React/Mermaid editor with live previews, high-resolution PNG insertion and source stored with each diagram.
 
-## Contents
-
-- [Contents](#contents)
-- [Features](#features)
-- [Quick Start](#quick-start)
-  - [Word on the web](#word-on-the-web)
-  - [Word for Windows (desktop)](#word-for-windows-desktop)
-- [Developer Guide](#developer-guide)
-  - [Environment](#environment)
-  - [Install and start](#install-and-start)
-  - [Build and debug](#build-and-debug)
-- [Deployment](#deployment)
-- [Troubleshooting and Feedback](#troubleshooting-and-feedback)
-- [References](#references)
-- [License](#license)
+This repository maintains one native implementation. It targets x86/x64 desktop Office on Windows; Mac, Office on the web and native ARM64 Office are unsupported. End users do not need Node.js, a development server or an online site.
 
 ## Features
+
+- **Native Office integration**: One installer registers Word, Excel and PowerPoint. Open **Insert → Mermaid → Mermaid Editor** to use the pane. See the [native Office guide (Chinese)](docs/native-office.zh-CN.md) for build, installation and verified compatibility details.
 
 - **Multiple diagram types**: Flowcharts, sequence diagrams, class diagrams, state diagrams, ER diagrams, Gantt charts, pie charts, mindmaps, and more.
 
@@ -94,120 +74,59 @@
 - **Rich editing experience**: Mermaid syntax highlighting, keyword completion, code folding, inline syntax diagnostics, and line wrapping. Flowcharts, sequence diagrams, mindmaps, pie charts, journeys, requirement diagrams, and Gantt charts are fully highlighted by the upstream grammar; the remaining diagram types use a lighter lexical highlighter that follows the detected diagram type.
 - **Live preview**: See the rendered diagram while you edit. Zoom with the mouse wheel or the zoom buttons, reset the view, and drag to pan around larger diagrams.
 - **Theme selection**: Switch between the default, forest, dark, and neutral Mermaid themes.
-- **High-quality output**: Insert high-resolution PNG or vector SVG images. Choose the format from the dropdown on the right of **Insert | Replace**.
-- **Shared re-editing**: Select a Mermaid PNG or SVG to load its source automatically, edit it, and replace it in either format. Your existing draft is saved while editing pictures and restored when you select other content. Switching pictures discards unsaved edits to the previous picture.
+- **High-quality output**: Insert high-resolution PNGs, sized to the host page or slide while preserving aspect ratio. SVG insertion is not currently available.
+- **Shared re-editing**: Select a Mermaid image to restore its source and replace it. Existing Word image metadata remains readable; replacing a legacy SVG produces a PNG. Your draft is saved while editing pictures and restored when selecting other content. Switching pictures discards unsaved edits to the previous picture.
 
 ## Quick Start
 
-Download [`manifest.xml`](https://mermaid-word-addin.pages.dev/manifest.xml) before installing.
+1. Save your documents and close Word, Excel and PowerPoint.
+2. Run the built or published `MermaidOfficeSetup-0.1.0.exe` to install for the current user.
+3. Open Office and choose **Insert → Mermaid → Mermaid Editor**.
+4. Edit and preview a diagram, then click **Insert | Replace PNG**.
+5. Select the image again and return to the pane, or wait about 1.5 seconds, to edit and replace it.
 
-### Word on the web
-
-1. Open an editable document in [Word on the web](https://word.cloud.microsoft), then go to **Home → Add-ins → More Add-ins**. Depending on your version, the entry point may be labeled **More Settings**.
-
-   ![Word on the web: open Add-ins from the Home tab and choose More Add-ins](docs/images/word-web-01-open-addins.png)
-
-2. Switch to **My Add-ins**, expand **Manage My Add-ins**, click **Upload My Add-in**, and select the downloaded `manifest.xml`.
-
-   ![Office Add-ins dialog: choose Upload My Add-in from the Manage My Add-ins menu](docs/images/word-web-02-upload-manifest.png)
-
-3. On the **Insert** tab, click **Mermaid Editor**. The editor and preview pane open on the right.
-
-   ![Word on the web: open Mermaid Editor from the Insert tab](docs/images/word-web-03-open-editor.png)
-
-### Word for Windows (desktop)
-
-1. **Create a shared folder.** Create a folder for the add-in manifest and put the downloaded `manifest.xml` in it. Right-click the folder, open **Properties → Sharing → Share...**, grant access to the Windows account that will use the add-in, and finish sharing. Copy the resulting network path.
-
-   ![Windows folder properties: click Share on the Sharing tab](docs/images/word-windows-01-share-folder.png)
-
-2. **Add a trusted add-in catalog.** In Word, go to **File → Options → Trust Center → Trust Center Settings → Trusted Add-in Catalogs**. Paste the network path from the previous step into **Catalog Url**, click **Add catalog**, select **Show in Menu** for the new entry, and close the settings windows with **OK**.
-
-   ![Office Trust Center settings](docs/images/word-windows-02-trusted-setting.png)
-
-   ![Office Trust Center: add the shared folder URL, select Show in Menu, and click OK](docs/images/word-windows-03-trusted-catalog.png)
-
-3. **Restart Word and install the add-in.** Reopen Word, go to **Developer → Add-ins**, select **Shared Folder** in the Office Add-ins dialog, choose this add-in, and click **Add**.
-
-   ![Install the add-in from the shared folder](docs/images/word-windows-04-install.png)
-
-   Then open **Mermaid Editor** from the **Insert** tab.
-
-   ![Mermaid Editor running in Word](docs/images/word-windows-05-used.png)
+The installer includes x86/x64 DLLs and installs WebView2 Runtime if it is missing. The default runtime bootstrapper requires internet access; see the [native guide](docs/native-office.zh-CN.md) for offline packaging.
 
 ## Developer Guide
 
-### Environment
+Requirements: Windows, Node.js 22.12+, Visual Studio 2022 C++ tools and ATL for x86/x64, Windows SDK, CMake 3.24+ and Ninja. Packaging also requires Inno Setup 6.
 
-- Node.js 22.12+ and npm (required by Mermaid 12 and the ZenUML extension)
-- Git
-- Word
+For development, run `npm ci` once, save your documents and close all Office applications, then run `npm run start:word`, `npm run start:excel`, `npm run start:ppt` or `npm run start:all`.
+These commands build the current code, register the DLL from this checkout for the current user, and leave Office open for manual testing. Create a document and choose **Insert → Mermaid → Mermaid Editor**. No installer is needed for each edit; see the [manual testing guide (Chinese)](docs/native-office.zh-CN.md#修改代码后手动测试).
 
-### Install and start
+To create a distribution installer:
 
-Clone the repository and change into the project directory:
-
-```bash
-git clone https://github.com/siyuhong/Mermaid-Word-AddIn.git
-cd Mermaid-Word-AddIn
+```powershell
+npm ci
+npm run build
+npm run package
 ```
 
-Install dependencies:
+`build` builds the local editor, both DLL architectures and runtime probes, and runs the native protocol tests.
+`package` creates `native/artifacts/installer/MermaidOfficeSetup-0.1.0.exe`.
+For distribution, sign the DLLs before packaging, then sign the installer.
 
-```bash
-npm install
-```
+| Command | Purpose |
+| --- | --- |
+| `npm start` / `npm run start:word` | Build, register the development add-in and leave Word open |
+| `npm run start:excel` / `npm run start:ppt` / `npm run start:all` | Start Excel, PowerPoint or all three with the development add-in |
+| `npm run start:all -- -SkipBuild` | Register and open an existing build; close Office first |
+| `npm run build:ui` | Build the production editor into `native/artifacts/web` |
+| `npm run build:dev` / `npm run watch` | Build the local editor with source maps |
+| `npm run dev-server` | Preview at `http://127.0.0.1:3000`; document operations require the native host |
+| `npm run lint` / `npm run prettier` | Static checks and formatting |
+| `npm test` | Bridge, initialization and insertion regression tests |
+| `npm run test:office` | Automatically create and save test documents, then close the test instances; close the applications first |
 
-### Build and debug
-
-Build a development version:
-
-```bash
-npm run build:dev
-```
-
-On first setup, install the local HTTPS development certificate and trust it when the system prompts:
-
-```bash
-npx office-addin-dev-certs install
-```
-
-Start the development server:
-
-```bash
-npm run dev-server
-```
-
-In another terminal, sideload the add-in into Word:
-
-```bash
-npm start
-```
-
-When you are done debugging, remove the development add-in:
-
-```bash
-npm stop
-```
-
-## Deployment
-
-- [Cloudflare Pages deployment](docs/cloudflare-pages.md)
+The development commands point Office at this checkout. To restore an installed copy, close Office and rerun its installer. To debug, select the **Native Office** configuration in VS Code and attach to the relevant Office process. Sources live in `native/src` and `src/taskpane`; see the [native guide](docs/native-office.zh-CN.md) for validation details.
 
 ## Troubleshooting and Feedback
 
-- **Deployed add-in**: see [Verify the deployment](docs/cloudflare-pages.md#5-verify-the-deployment).
-- **Local development build**: if the task pane fails to load, run `npx office-addin-dev-certs verify` to check the local HTTPS certificate. If it asks you to install the certificate, run `npx office-addin-dev-certs install` and trust it.
+- **Mermaid Editor missing from Insert**: Check that **Mermaid Editor** is enabled in Office's COM Add-ins manager, then rerun the installer to repair it.
+- **Pane fails to load**: Check WebView2 Runtime and that the installed `web` resources match the DLLs.
+- **Browser preview cannot insert**: Open **Mermaid Editor** from the **Insert** tab in desktop Office.
 
-If the problem persists, [open an issue](https://github.com/siyuhong/Mermaid-Word-AddIn/issues).
-
-## References
-
-- [Mermaid documentation](https://mermaid.js.org/)
-- [Office Add-ins documentation](https://learn.microsoft.com/office/dev/add-ins/overview/office-add-ins)
-- [Word JavaScript API reference](https://learn.microsoft.com/javascript/api/word)
-- [Sideload Office Add-ins for testing](https://learn.microsoft.com/office/dev/add-ins/testing/sideload-office-add-ins-for-testing)
-- [Troubleshoot Office Add-in development errors](https://learn.microsoft.com/office/dev/add-ins/testing/troubleshoot-development-errors)
+[Open an issue](https://github.com/siyuhong/Mermaid-Word-AddIn/issues) with your Office version, bitness and reproduction steps.
 
 ## License
 

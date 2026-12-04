@@ -1,4 +1,3 @@
-/* global Office */
 import * as React from "react";
 import {
   Field,
@@ -9,12 +8,6 @@ import {
   tokens,
   Dropdown,
   Option,
-  SplitButton,
-  Menu,
-  MenuTrigger,
-  MenuPopover,
-  MenuList,
-  MenuItemRadio,
 } from "@fluentui/react-components";
 import CodeMirror from "@uiw/react-codemirror";
 import mermaidLanguageExtensions, { mermaidCompletion } from "./mermaidLanguage";
@@ -33,18 +26,14 @@ import { insertDiagram, getSelectedMermaidImage } from "../taskpane";
 import { readSvgGeometry, fitIntoBox } from "../utils/diagramUtils";
 import { DIAGRAM_EXAMPLES } from "../utils/diagramExamples";
 import { loadMermaidRenderer } from "../utils/mermaidRuntime";
-import { isOfficeDark, subscribeOfficeThemeChange } from "../utils/officeTheme";
+import { isSystemDark, subscribeSystemThemeChange } from "../utils/systemTheme";
 import { markStartup } from "../utils/startupPerformance";
 
-import {
-  AddRegular,
-  SubtractRegular,
-  ArrowResetRegular,
-  CheckmarkFilled,
-} from "@fluentui/react-icons";
+import { AddRegular, SubtractRegular, ArrowResetRegular } from "@fluentui/react-icons";
 
 const DEFAULT_DIAGRAM = DIAGRAM_EXAMPLES[0].code;
 const PREVIEW_DEBOUNCE_MS = 200;
+const SELECTION_CHECK_INTERVAL_MS = 1500;
 const MERMAID_THEMES = [
   { value: "default", label: "Default" },
   { value: "dark", label: "Dark" },
@@ -52,8 +41,9 @@ const MERMAID_THEMES = [
   { value: "neutral", label: "Neutral" },
 ];
 const OFFICE_STATUS_MESSAGES = {
-  unavailable: "Open this add-in in Word to insert or edit document diagrams.",
-  error: "Could not connect to Word. Reopen the pane to try again.",
+  unavailable:
+    "Open Mermaid Editor from the Insert tab in Word, Excel or PowerPoint to insert diagrams.",
+  error: "Could not connect to Office. Reopen the pane to try again.",
 };
 const markEditorReady = () => markStartup("editor-ready");
 
@@ -144,34 +134,6 @@ const useStyles = makeStyles({
     '&[aria-selected="true"]:hover, &[aria-checked="true"]:hover': {
       backgroundColor: tokens.colorBrandBackground2Hover,
     },
-  },
-  formatMenu: {
-    minWidth: "160px",
-    border: "none",
-    outline: `1px solid ${tokens.colorTransparentStroke}`,
-    padding: tokens.spacingHorizontalXS,
-  },
-  formatOption: {
-    alignItems: "center",
-    color: tokens.colorNeutralForeground1,
-    padding: `${tokens.spacingVerticalSNudge} ${tokens.spacingHorizontalS}`,
-    "&:hover": {
-      color: tokens.colorNeutralForeground1Hover,
-    },
-  },
-  formatCheckmark: {
-    width: "auto",
-    height: "auto",
-    fontSize: tokens.fontSizeBase400,
-    marginTop: 0,
-    marginLeft: `calc(${tokens.spacingHorizontalXXS} * -1)`,
-    marginRight: tokens.spacingHorizontalXXS,
-    "& svg": {
-      display: "block",
-    },
-  },
-  formatOptionContent: {
-    padding: 0,
   },
   codeMirrorWrapper: {
     border: `1px solid ${tokens.colorNeutralStroke1}`,
@@ -362,7 +324,6 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
   const [renderedDiagram, setRenderedDiagram] = React.useState(null);
   const [hasCompletedInitialRender, setHasCompletedInitialRender] = React.useState(false);
   const [isInserting, setIsInserting] = React.useState(false);
-  const [insertFormat, setInsertFormat] = React.useState("png");
   const [theme, setTheme] = React.useState("default");
   const codeRef = React.useRef(DEFAULT_DIAGRAM);
   const savedDraftRef = React.useRef(null);
@@ -370,7 +331,7 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
   const [isDragging, setIsDragging] = React.useState(false);
   const [startDragX, setStartDragX] = React.useState(0);
   const [startDragY, setStartDragY] = React.useState(0);
-  const [isDarkOfficeTheme, setIsDarkOfficeTheme] = React.useState(isOfficeDark);
+  const [isDarkSystemTheme, setIsDarkSystemTheme] = React.useState(isSystemDark);
   const previewRef = React.useRef(null);
   const previewStageRef = React.useRef(null);
   const previewContainerRef = React.useRef(null);
@@ -405,8 +366,8 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
   );
 
   const editorExtensions = React.useMemo(
-    () => createEditorExtensions(isDarkOfficeTheme),
-    [isDarkOfficeTheme]
+    () => createEditorExtensions(isDarkSystemTheme),
+    [isDarkSystemTheme]
   );
 
   const invalidateRenderedDiagram = React.useCallback(() => {
@@ -433,12 +394,13 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
         const previous = selectedImageRef.current;
         // Focus and duplicate selection events must preserve unsaved image edits.
         if (previous?.id === image.id && previous?.code === normalizedCode) {
+          previous.originalCode = image.code;
           return;
         }
         if (savedDraftRef.current === null) {
           savedDraftRef.current = codeRef.current;
         }
-        selectedImageRef.current = { id: image.id, code: normalizedCode };
+        selectedImageRef.current = { id: image.id, code: normalizedCode, originalCode: image.code };
         handleCodeChange(normalizedCode);
         setError("");
       } else {
@@ -790,12 +752,11 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
       return undefined;
     }
     let isMounted = true;
-    let selectionHandlerRegistered = false;
     let selectionCheckInProgress = false;
     let selectionCheckPending = false;
 
     const checkSelectedImage = async () => {
-      if (!isMounted) {
+      if (!isMounted || insertionInProgressRef.current) {
         return;
       }
       if (selectionCheckInProgress) {
@@ -808,17 +769,13 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
 
       try {
         const image = await getSelectedMermaidImage();
-        if (!isMounted || selectionCheckPending) {
+        if (!isMounted || selectionCheckPending || insertionInProgressRef.current) {
           return;
         }
 
         applySelectedImage(image);
-      } catch (error) {
-        if (!isMounted || selectionCheckPending) {
-          return;
-        }
-
-        applySelectedImage(null);
+      } catch {
+        // Busy dialogs and inactive windows must not discard the current draft.
       } finally {
         selectionCheckInProgress = false;
         if (isMounted && selectionCheckPending) {
@@ -827,67 +784,25 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
       }
     };
 
-    const registerSelectionChangedHandler = () => {
-      if (
-        typeof Office === "undefined" ||
-        !Office?.context?.document?.addHandlerAsync ||
-        !Office?.EventType?.DocumentSelectionChanged
-      ) {
-        return;
-      }
-
-      Office.context.document.addHandlerAsync(
-        Office.EventType.DocumentSelectionChanged,
-        checkSelectedImage,
-        (asyncResult) => {
-          if (asyncResult?.status === Office.AsyncResultStatus.Succeeded) {
-            selectionHandlerRegistered = true;
-            if (!isMounted) {
-              removeSelectionChangedHandler();
-            }
-          } else if (asyncResult?.error) {
-            console.log("Failed to register selection changed handler:", asyncResult.error);
-          }
-        }
-      );
-    };
-
-    const removeSelectionChangedHandler = () => {
-      if (
-        !selectionHandlerRegistered ||
-        typeof Office === "undefined" ||
-        !Office?.context?.document?.removeHandlerAsync ||
-        !Office?.EventType?.DocumentSelectionChanged
-      ) {
-        return;
-      }
-
-      Office.context.document.removeHandlerAsync(Office.EventType.DocumentSelectionChanged, {
-        handler: checkSelectedImage,
-      });
-    };
-
-    // The editor may mount before the host. Subscribe and read selection only
-    // after Office is ready, including when the host takes several seconds.
-    registerSelectionChangedHandler();
+    // Read the document only after the native handshake completes.
     checkSelectedImage();
 
     // Add focus listener to check for selection changes when user returns to the task pane
     window.addEventListener("focus", checkSelectedImage);
+    const selectionTimer = window.setInterval(checkSelectedImage, SELECTION_CHECK_INTERVAL_MS);
 
     return () => {
       isMounted = false;
       window.removeEventListener("focus", checkSelectedImage);
-
-      removeSelectionChangedHandler();
+      window.clearInterval(selectionTimer);
       selectionCheckPending = false;
     };
   }, [isOfficeReady, applySelectedImage]);
 
-  // Follow the Word theme using the same detection as the Fluent provider.
+  // Follow the system theme using the same detection as the Fluent provider.
   React.useEffect(() => {
-    setIsDarkOfficeTheme(isOfficeDark());
-    return subscribeOfficeThemeChange(() => setIsDarkOfficeTheme(isOfficeDark()));
+    setIsDarkSystemTheme(isSystemDark());
+    return subscribeSystemThemeChange(() => setIsDarkSystemTheme(isSystemDark()));
   }, [isOfficeReady]);
 
   const handleThemeChange = (event, data) => {
@@ -908,16 +823,22 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
     }
 
     const diagram = renderedDiagram;
-    const insertOptions = { scale: viewRef.current.scale, format: insertFormat };
+    const insertOptions = {
+      scale: viewRef.current.scale,
+      expectedImage: selectedImageRef.current
+        ? { id: selectedImageRef.current.id, code: selectedImageRef.current.originalCode }
+        : null,
+    };
     insertionInProgressRef.current = true;
     setIsInserting(true);
-    const getErrorMessage = (err) => err?.message || "Failed to insert diagram into Word.";
+    const getErrorMessage = (err) => err?.message || "Failed to insert diagram into Office.";
 
     try {
       setError(""); // Clear any previous errors
       // Insert the exact render shown in the preview, before its display zoom.
       // The shared renderer already converts HTML labels to exportable SVG.
-      await insertDiagram(diagram.svg, diagram.code, insertOptions);
+      const inserted = await insertDiagram(diagram.svg, diagram.code, insertOptions);
+      applySelectedImage(inserted);
     } catch (err) {
       console.error("Insert diagram error:", err);
       setError(getErrorMessage(err));
@@ -1054,58 +975,18 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
         </Text>
       )}
       <div className={styles.buttonContainer}>
-        <Menu
-          checkedValues={{ format: [insertFormat] }}
-          onCheckedValueChange={(event, data) => {
-            if (data.name === "format" && data.checkedItems.length) {
-              setInsertFormat(data.checkedItems[0]);
-            }
-          }}
+        <Button
+          appearance="primary"
+          onClick={handleInsertDiagram}
+          disabled={!canInsert}
+          aria-label="Insert | Replace"
+          title="Insert or replace as PNG"
         >
-          <MenuTrigger disableButtonEnhancement>
-            {(triggerProps) => (
-              <SplitButton
-                appearance="primary"
-                primaryActionButton={{
-                  onClick: handleInsertDiagram,
-                  disabled: !canInsert,
-                  "aria-label": "Insert | Replace",
-                  title: `Insert or replace as ${insertFormat.toUpperCase()}`,
-                }}
-                menuButton={{
-                  ...triggerProps,
-                  disabled: isInserting,
-                  "aria-label": `Insert format: ${insertFormat.toUpperCase()}`,
-                  title: "Choose PNG or SVG",
-                }}
-              >
-                Insert | Replace
-                <span className={styles.formatLabel} aria-hidden="true">
-                  {insertFormat.toUpperCase()}
-                </span>
-              </SplitButton>
-            )}
-          </MenuTrigger>
-          <MenuPopover className={styles.formatMenu}>
-            <MenuList>
-              {["png", "svg"].map((format) => (
-                <MenuItemRadio
-                  key={format}
-                  name="format"
-                  value={format}
-                  className={mergeClasses(styles.formatOption, styles.dropdownOption)}
-                  checkmark={{
-                    className: styles.formatCheckmark,
-                    children: <CheckmarkFilled />,
-                  }}
-                  content={{ className: styles.formatOptionContent }}
-                >
-                  {format.toUpperCase()}
-                </MenuItemRadio>
-              ))}
-            </MenuList>
-          </MenuPopover>
-        </Menu>
+          Insert | Replace
+          <span className={styles.formatLabel} aria-hidden="true">
+            PNG
+          </span>
+        </Button>
       </div>
       {error && (
         <div role="alert" className={styles.error}>

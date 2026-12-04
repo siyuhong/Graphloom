@@ -1,35 +1,34 @@
 {
-  "name": "office-addin-taskpane-react-js",
+  "name": "mermaid-office-native",
   "version": "0.0.1",
   "repository": {
     "type": "git",
-    "url": "https://github.com/OfficeDev/Office-Addin-TaskPane-React-JS.git"
+    "url": "https://github.com/siyuhong/Mermaid-Word-AddIn.git"
   },
   "license": "MIT",
   "engines": {
     "node": ">=22.12.0"
   },
-  "config": {
-    "app_to_debug": "word",
-    "app_type_to_debug": "desktop",
-    "dev_server_port": 3000
-  },
   "scripts": {
-    "build": "webpack --mode production",
+    "start": "powershell -NoProfile -ExecutionPolicy Bypass -File native/scripts/start-office.ps1 -OfficeHost Word",
+    "start:word": "powershell -NoProfile -ExecutionPolicy Bypass -File native/scripts/start-office.ps1 -OfficeHost Word",
+    "start:excel": "powershell -NoProfile -ExecutionPolicy Bypass -File native/scripts/start-office.ps1 -OfficeHost Excel",
+    "start:ppt": "powershell -NoProfile -ExecutionPolicy Bypass -File native/scripts/start-office.ps1 -OfficeHost PowerPoint",
+    "start:all": "powershell -NoProfile -ExecutionPolicy Bypass -File native/scripts/start-office.ps1 -OfficeHost all",
+    "build": "powershell -NoProfile -ExecutionPolicy Bypass -File native/scripts/build.ps1",
+    "build:ui": "webpack --mode production",
     "build:dev": "webpack --mode development",
+    "build:native": "npm run build",
+    "build:native-ui": "npm run build:ui",
+    "package": "powershell -NoProfile -ExecutionPolicy Bypass -File native/scripts/package.ps1",
+    "package:native": "npm run package",
+    "test": "node --test test/*.test.cjs",
+    "test:native-bridge": "node --test test/native-bridge.test.cjs",
+    "test:office": "powershell -NoProfile -ExecutionPolicy Bypass -File native/scripts/verify-office.ps1",
     "dev-server": "webpack serve --mode development",
     "lint": "office-addin-lint check",
     "lint:fix": "office-addin-lint fix",
     "prettier": "office-addin-lint prettier",
-    "signin": "office-addin-dev-settings m365-account login",
-    "signout": "office-addin-dev-settings m365-account logout",
-    "start": "office-addin-debugging start manifest.xml --no-debug",
-    "start:debug": "office-addin-debugging start manifest.xml",
-    "debug:disable:production": "office-addin-dev-settings debugging dist/manifest.xml --disable",
-    "stop": "office-addin-debugging stop manifest.xml",
-    "validate": "office-addin-manifest validate manifest.xml",
-    "validate:production": "office-addin-manifest validate -p dist/manifest.xml",
-    "test:browser": "webpack serve --config test/webpack.config.cjs",
     "watch": "webpack --mode development --watch"
   },
   "dependencies": {
@@ -61,27 +60,19 @@
     "@babel/preset-react": "^7.24.1",
     "@babel/preset-typescript": "^7.24.1",
     "@types/es6-collections": "^0.5.36",
-    "@types/office-js": "^1.0.377",
-    "@types/office-runtime": "^1.0.35",
     "@types/react": "^18.2.64",
     "@types/react-dom": "^18.2.21",
     "@types/webpack": "^5.28.5",
     "acorn": "^8.11.3",
     "babel-loader": "^9.1.3",
-    "copy-webpack-plugin": "^12.0.2",
     "eslint-plugin-office-addins": "^4.0.3",
     "eslint-plugin-react": "^7.28.0",
     "file-loader": "^6.2.0",
-    "find-process": "^1.4.4",
     "html-loader": "^5.0.0",
     "html-webpack-plugin": "^5.6.0",
     "less": "^4.2.0",
     "less-loader": "^12.2.0",
-    "office-addin-cli": "^2.0.3",
-    "office-addin-debugging": "^6.0.3",
-    "office-addin-dev-certs": "^2.0.3",
     "office-addin-lint": "^3.0.3",
-    "office-addin-manifest": "^2.0.3",
     "office-addin-prettier-config": "^2.0.1",
     "os-browserify": "^0.3.0",
     "process": "^0.11.10",
@@ -94,7 +85,6 @@
   },
   "prettier": "office-addin-prettier-config",
   "browserslist": [
-    "last 2 versions",
-    "ie 11"
+    "last 2 Edge versions"
   ]
 }

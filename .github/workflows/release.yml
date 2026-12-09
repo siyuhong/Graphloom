@@ -14,7 +14,7 @@ jobs:
   release:
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Read product version from CMake
         id: version
@@ -49,7 +49,7 @@ jobs:
           gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tag" *> $null
           if ($LASTEXITCODE -eq 0) { throw "Tag $tag already exists." }
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm

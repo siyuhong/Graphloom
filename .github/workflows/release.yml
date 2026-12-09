@@ -28,6 +28,7 @@ jobs:
           Write-Host "Product version: $($Matches[1])"
 
       - name: Check version consistency and release availability
+        id: release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -43,11 +44,44 @@ jobs:
           if ($package.version -ne $version -or $lockVersion -ne $version -or $lockRootVersion -ne $version) {
             throw "Version mismatch: CMakeLists.txt=$version, package.json=$($package.version), package-lock.json=$lockVersion/$lockRootVersion."
           }
+
           $tag = "v$version"
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -eq 0) { throw "Release $tag already exists." }
-          gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tag" *> $null
-          if ($LASTEXITCODE -eq 0) { throw "Tag $tag already exists." }
+          $repo = $env:GITHUB_REPOSITORY
+          $sha = '${{ github.sha }}'
+
+          function Get-GitHubApi([string]$Path) {
+            $output = gh api $Path 2>&1
+            $exitCode = $LASTEXITCODE
+            $text = $output -join "`n"
+            if ($exitCode -eq 0) { return ($text | ConvertFrom-Json) }
+            if ($text -match 'HTTP 404') { return $null }
+            throw "GitHub API request failed ($exitCode) for $Path`n$text"
+          }
+
+          $tagRef = Get-GitHubApi "repos/$repo/git/ref/tags/$tag"
+          $tagExists = $null -ne $tagRef
+          if ($tagExists) {
+            $tagSha = $tagRef.object.sha
+            if ($tagRef.object.type -eq 'tag') {
+              $tagSha = (Get-GitHubApi "repos/$repo/git/tags/$tagSha").object.sha
+            }
+            if ($tagSha -ne $sha) {
+              throw "Tag $tag already exists at $tagSha. Bump the version or remove the tag first."
+            }
+          }
+
+          $release = Get-GitHubApi "repos/$repo/releases/tags/$tag"
+          if ($release) {
+            if (!$tagExists) { throw "Release $tag exists (possibly a draft) but its tag is missing. Publish or delete it first." }
+            Write-Host "Release $tag already publishes this commit; the installer will be re-uploaded."
+            'release_action=update' >> $env:GITHUB_OUTPUT
+          } else {
+            'release_action=create' >> $env:GITHUB_OUTPUT
+          }
+          "tag_exists=$($tagExists.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          # The runner appends `exit $LASTEXITCODE`; the expected 404 responses
+          # above would otherwise fail this step even though the checks passed.
+          exit 0
 
       - uses: actions/setup-node@v5
         with:
@@ -86,7 +120,17 @@ jobs:
           $version = '${{ steps.version.outputs.version }}'
           $setup = "native/artifacts/installer/GraphloomSetup-$version.exe"
           if (!(Test-Path -LiteralPath $setup)) { throw "Installer was not created: $setup" }
-          gh release create "v$version" $setup `
-            --target "${{ github.sha }}" `
-            --title "Graphloom v$version" `
-            --generate-notes
+          $tag = "v$version"
+          if ('${{ steps.release.outputs.release_action }}' -eq 'update') {
+            gh release upload $tag $setup --clobber
+          } elseif ('${{ steps.release.outputs.tag_exists }}' -eq 'true') {
+            Write-Host "Reusing existing tag $tag, which points at this commit."
+            gh release create $tag $setup --verify-tag `
+              --title "Graphloom v$version" `
+              --generate-notes
+          } else {
+            gh release create $tag $setup --target "${{ github.sha }}" `
+              --title "Graphloom v$version" `
+              --generate-notes
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Failed to publish release $tag." }

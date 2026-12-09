@@ -46,7 +46,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File native/scripts/build.ps1 -Ar
 
 [CI](../.github/workflows/native-office.yml) 执行静态检查、JavaScript 测试和双架构原生构建/CTest，不运行真实 Office。
 
-[发布工作流](../.github/workflows/release.yml) 由手动触发：从 `native/CMakeLists.txt` 读取版本并校验 `package.json`、`package-lock.json` 一致，确认 `v<version>` 标签和 Release 均不存在后，执行检查、双架构构建/CTest，再用 `-InnoCompiler` 指向已安装的 Inno Setup 目录执行 `npm run package`，最后以该版本创建 GitHub Release。该流程产出未签名的安装包，对外分发前仍需按下文步骤签名 DLL 和安装器。
+[发布工作流](../.github/workflows/release.yml) 由手动触发：从 `native/CMakeLists.txt` 读取版本并校验 `package.json`、`package-lock.json` 一致；若 `v<version>` 标签或 Release 已存在，仅当它指向当前提交时才继续（同名 Release 已存在时覆盖其安装包，标签已存在但 Release 缺失时复用标签），指向其他提交则终止并提示升级版本。随后执行检查、双架构构建/CTest，再用 `-InnoCompiler` 指向已安装的 Inno Setup 目录执行 `npm run package`，最后以该版本创建或更新 GitHub Release。该流程产出未签名的安装包，对外分发前仍需按下文步骤签名 DLL 和安装器。
 
 C++ 调试器可附加到 Office 进程。图片身份问题可在启动前设置 `$env:MERMAID_OFFICE_DIAGNOSTICS = '1'`，日志位于 `%LOCALAPPDATA%\MermaidOfficeAddin\identity.log`；排查后移除变量并重启 Office。截图和日志中的账户信息需打码，不提交测试文档或 WebView2 用户数据。
 

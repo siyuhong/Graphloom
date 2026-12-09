@@ -2,7 +2,7 @@ import { isNativeHost, nativeRequest, NATIVE_PROTOCOL } from "./nativeBridge";
 
 export async function waitForNativeReady() {
   if (!isNativeHost()) {
-    throw new Error("Open Mermaid Editor from the Insert tab in Word, Excel or PowerPoint.");
+    throw new Error("Open Graphloom from the Insert tab in Word, Excel or PowerPoint.");
   }
   const info = await nativeRequest("initialize");
   if (
@@ -11,7 +11,7 @@ export async function waitForNativeReady() {
     !Array.isArray(info?.formats) ||
     !info.formats.includes("png")
   ) {
-    throw new Error("Unsupported native Office host or protocol. Reinstall Mermaid Office.");
+    throw new Error("Unsupported native Office host or protocol. Reinstall Graphloom.");
   }
   return info;
 }

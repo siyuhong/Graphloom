@@ -1,135 +1,119 @@
 <p align="center">
-  <img src="assets/logo-filled.png" alt="Mermaid Office" width="120">
+  <img src="assets/logo-filled.png" alt="Graphloom" width="96">
 </p>
 
-<h1 align="center">Mermaid Office</h1>
+<h1 align="center">Graphloom</h1>
 
-**English** | [简体中文](README.zh-CN.md)
+<p align="center"><strong>🧵 Weave ideas into diagrams, right inside Office.</strong></p>
 
-A native Windows add-in for Word, Excel and PowerPoint. C++/ATL COM handles Office integration, while WebView2 runs the local React/Mermaid editor with live previews, high-resolution PNG insertion and source stored with each diagram.
+<p align="center">Word · Excel · PowerPoint | Live preview | SVG / PNG | Source saved with your document</p>
 
-This repository maintains one native implementation. It targets x86/x64 desktop Office on Windows; Mac, Office on the web and native ARM64 Office are unsupported. End users do not need Node.js, a development server or an online site.
+<p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
+
+Create, preview, and re-edit Mermaid diagrams in Word, Excel & PowerPoint on Windows—with source saved in your documents.
+
+Write a few lines of Mermaid beside your document, preview the diagram, and insert it directly into Office. When a plan changes, select the picture, edit its source, and update it in place.
+
+![Graphloom editor and an inserted SVG diagram in Word](docs/images/svg-insertion-word.png)
 
 ## Features
 
-- **Native Office integration**: One installer registers Word, Excel and PowerPoint. Open **Insert → Mermaid → Mermaid Editor** to use the pane. See the [native Office guide (Chinese)](docs/native-office.zh-CN.md) for build, installation and verified compatibility details.
+### Insert it today. Keep editing tomorrow.
 
-- **Multiple diagram types**: Flowcharts, sequence diagrams, class diagrams, state diagrams, ER diagrams, Gantt charts, pie charts, mindmaps, and more.
+**The diagram's source stays with your document.** Save, close and reopen the file, then select the picture to load its source. Add a step or change a branch and replace the original picture. Both PNG and SVG support re-editing.
 
-  <table>
-    <tr>
-      <td align="center" valign="middle" width="50%" height="255">
-        <a href="docs/images/diagram-flowchart.png"><img src="docs/images/diagram-flowchart.png" alt="Flowchart: describing decisions and processing steps" width="300" height="225"></a>
-        <br>
-        <sub>Flowchart</sub>
-      </td>
-      <td align="center" valign="middle" width="50%" height="255">
-        <a href="docs/images/diagram-sequence.png"><img src="docs/images/diagram-sequence.png" alt="Sequence diagram: interactions between participants" width="300" height="225"></a>
-        <br>
-        <sub>Sequence diagram</sub>
-      </td>
-    </tr>
-    <tr>
-      <td align="center" valign="middle" width="50%" height="255">
-        <a href="docs/images/diagram-class.png"><img src="docs/images/diagram-class.png" alt="Class diagram: objects, attributes, and methods" width="300" height="225"></a>
-        <br>
-        <sub>Class diagram</sub>
-      </td>
-      <td align="center" valign="middle" width="50%" height="255">
-        <a href="docs/images/diagram-state.png"><img src="docs/images/diagram-state.png" alt="State diagram: states and lifecycle transitions" width="300" height="225"></a>
-        <br>
-        <sub>State diagram</sub>
-      </td>
-    </tr>
-    <tr>
-      <td align="center" valign="middle" width="50%" height="255">
-        <a href="docs/images/diagram-er.png"><img src="docs/images/diagram-er.png" alt="ER diagram: data entities and relationships" width="300" height="225"></a>
-        <br>
-        <sub>ER diagram</sub>
-      </td>
-      <td align="center" valign="middle" width="50%" height="255">
-        <a href="docs/images/diagram-gantt.png"><img src="docs/images/diagram-gantt.png" alt="Gantt chart: tasks and project schedule" width="300" height="225"></a>
-        <br>
-        <sub>Gantt chart</sub>
-      </td>
-    </tr>
-    <tr>
-      <td align="center" valign="middle" width="50%" height="255">
-        <a href="docs/images/diagram-pie.png"><img src="docs/images/diagram-pie.png" alt="Pie chart: comparing proportions" width="300" height="225"></a>
-        <br>
-        <sub>Pie chart</sub>
-      </td>
-      <td align="center" valign="middle" width="50%" height="255">
-        <a href="docs/images/diagram-mindmap.png"><img src="docs/images/diagram-mindmap.png" alt="Mindmap: expanding topics and hierarchy" width="300" height="225"></a>
-        <br>
-        <sub>Mindmap</sub>
-      </td>
-    </tr>
-  </table>
+![Source and diagram before and after adding a feedback step](docs/images/re-edit.en.svg)
 
-  The syntax supported by this project follows Mermaid 12.3.x. The official ZenUML extension is bundled and registered automatically. See the [Mermaid documentation](https://mermaid.js.org/) for more examples and version-specific limitations.
+### From an idea to a diagram, in the same window
 
-- **Built-in examples**: **Example** provides 35 diagram examples from the same sources as [Mermaid Live Editor](https://mermaid-live.nodejs.cn/edit): one default per diagram type from `@mermaid-js/examples`, plus ZenUML's **Order Service**. Common types appear first and the rest are sorted by name in a scrollable menu. Examples are bundled locally and selecting one replaces the current editor text.
+Code and preview appear side by side. Syntax highlighting, completion, error hints, undo and redo help you refine the result. New to Mermaid? Pick a built-in **Example** and make it your own.
 
-- **Rich editing experience**: Mermaid syntax highlighting, keyword completion, code folding, inline syntax diagnostics, and line wrapping. Flowcharts, sequence diagrams, mindmaps, pie charts, journeys, requirement diagrams, and Gantt charts are fully highlighted by the upstream grammar; the remaining diagram types use a lighter lexical highlighter that follows the detected diagram type.
-- **Live preview**: See the rendered diagram while you edit. Zoom with the mouse wheel or the zoom buttons, reset the view, and drag to pan around larger diagrams.
-- **Theme selection**: Switch between the default, forest, dark, and neutral Mermaid themes.
-- **High-quality output**: Insert high-resolution PNGs, sized to the host page or slide while preserving aspect ratio. SVG insertion is not currently available.
-- **Shared re-editing**: Select a Mermaid image to restore its source and replace it. Existing Word image metadata remains readable; replacing a legacy SVG produces a PNG. Your draft is saved while editing pictures and restored when selecting other content. Switching pictures discards unsaved edits to the previous picture.
+![Illustrated workflow: write source, insert into Office, then select and edit again](docs/images/workflow.en.svg)
+
+Use the same add-in for **Word proposals, Excel analysis notes and PowerPoint presentations**. Diagrams render locally; once installed, the add-in needs no development server.
+
+### Match your document. Keep the detail.
+
+Choose **SVG** for scalable vector graphics or **PNG** for wider compatibility. Insertion preserves the diagram's proportions; zooming the preview also adjusts the insertion size.
+
+Four themes help your diagram fit the document:
+
+![The same flowchart in Default, Forest, Dark and Neutral themes](docs/images/themes.en.svg)
+
+## Make the idea easier to see
+
+Explain a workflow, map an interaction, organize a structure or share a plan. Start with a built-in example and replace its content with yours.
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <strong>Flowcharts · Explain steps and decisions</strong><br>
+      <img src="docs/images/diagram-flowchart.svg" alt="Request, approval, delivery and revision workflow" width="360">
+    </td>
+    <td align="center" width="50%">
+      <strong>Sequence diagrams · Show interactions</strong><br>
+      <img src="docs/images/diagram-sequence.svg" alt="Order interaction between a user, an app and an API" width="360">
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <strong>Class diagrams · Map object relationships</strong><br>
+      <img src="docs/images/diagram-class.png" alt="Class diagram example" width="360">
+    </td>
+    <td align="center">
+      <strong>Gantt charts · Share tasks and schedules</strong><br>
+      <img src="docs/images/diagram-gantt.svg" alt="Gantt chart example" width="360">
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary>More examples: state, ER, pie and mindmap diagrams</summary>
+
+| State diagrams · Describe lifecycles            | ER diagrams · Organize data                 |
+| ----------------------------------------------- | ------------------------------------------- |
+| ![State diagram](docs/images/diagram-state.png) | ![ER diagram](docs/images/diagram-er.png)   |
+| **Pie charts · Compare proportions**            | **Mindmaps · Explore ideas**                |
+| ![Pie chart](docs/images/diagram-pie.png)       | ![Mindmap](docs/images/diagram-mindmap.png) |
+
+</details>
+
+More Mermaid diagram types and the ZenUML extension are included. See the [Mermaid documentation](https://mermaid.js.org/) for syntax.
 
 ## Quick Start
 
-1. Save your documents and close Word, Excel and PowerPoint.
-2. Run the built or published `MermaidOfficeSetup-0.1.0.exe` to install for the current user.
-3. Open Office and choose **Insert → Mermaid → Mermaid Editor**.
-4. Edit and preview a diagram, then click **Insert | Replace PNG**.
-5. Select the image again and return to the pane, or wait about 1.5 seconds, to edit and replace it.
+For **x86/x64 desktop Office on Windows 10 22H2 or Windows 11**. Verified on real machine Windows 11 with Office 2021 x64.
+1. Obtain a `GraphloomSetup-<version>.exe` installer ([build instructions](docs/development.zh-CN.md#打包)), save your documents, close Office, and install.
+2. Open a document and choose **Insert → Graphloom → Graphloom**. PowerPoint needs at least one slide.
+3. Pick an example or write your code, choose **PNG / SVG**, then click **Insert | Replace**.
+4. To make a change, select the picture again, edit its source, and click the same button to update it.
 
-The installer includes x86/x64 DLLs and installs WebView2 Runtime if it is missing. The default runtime bootstrapper requires internet access; see the [native guide](docs/native-office.zh-CN.md) for offline packaging.
+The installer adds WebView2 Runtime if it is missing; the default runtime installation needs internet access. End users do not need Node.js or other developer tools.
 
-## Developer Guide
+### Useful to know
 
-Requirements: Windows, Node.js 22.12+, Visual Studio 2022 C++ tools and ATL for x86/x64, Windows SDK, CMake 3.24+ and Ninja. Packaging also requires Inno Setup 6.
+- **Formats**: PNG is the default. SVG requires Office support for SVG pictures; switch to PNG if insertion fails.
+- **Re-editing**: Source belongs to the picture in the document. Exported PNG/SVG files do not contain it. Word supports inline pictures, not floating or grouped pictures.
+- **Switching content**: Loading an example or another picture replaces the editor text; undo can bring it back. Deselecting a picture makes the next insertion a new diagram.
+- **Missing entry point**: Enable **Graphloom** in Office's COM Add-ins manager. If the pane fails to load, reopen it to retry.
 
-For development, run `npm ci` once, save your documents and close all Office applications, then run `npm run start:word`, `npm run start:excel`, `npm run start:ppt` or `npm run start:all`.
-These commands build the current code, register the DLL from this checkout for the current user, and leave Office open for manual testing. Create a document and choose **Insert → Mermaid → Mermaid Editor**. No installer is needed for each edit; see the [manual testing guide (Chinese)](docs/native-office.zh-CN.md#修改代码后手动测试).
+For help, [open an issue](https://github.com/siyuhong/Graphloom/issues) with your Office version, bitness and reproduction steps.
 
-To create a distribution installer:
+## Development
+
+After setting up the development environment, save your documents and close Office:
 
 ```powershell
 npm ci
-npm run build
-npm run package
+npm run start:word
 ```
 
-`build` builds the local editor, both DLL architectures and runtime probes, and runs the native protocol tests.
-`package` creates `native/artifacts/installer/MermaidOfficeSetup-0.1.0.exe`.
-For distribution, sign the DLLs before packaging, then sign the installer.
+Use `start:excel` / `start:ppt` for Excel / PowerPoint. See the [development guide (Chinese)](docs/development.zh-CN.md) for requirements, builds and tests, and the [architecture notes (Chinese)](docs/architecture.zh-CN.md) for source layout and interface contracts.
 
-| Command | Purpose |
-| --- | --- |
-| `npm start` / `npm run start:word` | Build, register the development add-in and leave Word open |
-| `npm run start:excel` / `npm run start:ppt` / `npm run start:all` | Start Excel, PowerPoint or all three with the development add-in |
-| `npm run start:all -- -SkipBuild` | Register and open an existing build; close Office first |
-| `npm run build:ui` | Build the production editor into `native/artifacts/web` |
-| `npm run build:dev` / `npm run watch` | Build the local editor with source maps |
-| `npm run dev-server` | Preview at `http://127.0.0.1:3000`; document operations require the native host |
-| `npm run lint` / `npm run prettier` | Static checks and formatting |
-| `npm test` | Bridge, initialization and insertion regression tests |
-| `npm run test:office` | Automatically create and save test documents, then close the test instances; close the applications first |
+## Friendly Links
 
-The development commands point Office at this checkout. To restore an installed copy, close Office and rerun its installer. To debug, select the **Native Office** configuration in VS Code and attach to the relevant Office process. Sources live in `native/src` and `src/taskpane`; see the [native guide](docs/native-office.zh-CN.md) for validation details.
-
-## Troubleshooting and Feedback
-
-- **Mermaid Editor missing from Insert**: Check that **Mermaid Editor** is enabled in Office's COM Add-ins manager, then rerun the installer to repair it.
-- **Pane fails to load**: Check WebView2 Runtime and that the installed `web` resources match the DLLs.
-- **Browser preview cannot insert**: Open **Mermaid Editor** from the **Insert** tab in desktop Office.
-
-[Open an issue](https://github.com/siyuhong/Mermaid-Word-AddIn/issues) with your Office version, bitness and reproduction steps.
+[LINUX DO](https://linux.do/) — Sincere, friendly, united, and professional.
 
 ## License
 
-MIT License. See [LICENSE](LICENSE).
-
-Copyright (c) 2026 siyuhong. All rights reserved.
+[MIT](LICENSE).

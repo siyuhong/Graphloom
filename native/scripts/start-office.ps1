@@ -129,7 +129,7 @@ try {
   }
   foreach ($application in $applications) {
     Start-Process -FilePath $application.Path -WindowStyle Normal | Out-Null
-    Write-Host "Started $($application.Name). Create or open a document, then choose Insert > Mermaid > Mermaid Editor."
+    Write-Host "Started $($application.Name). Create or open a document, then choose Insert > Graphloom > Graphloom."
   }
   Write-Host 'Office will stay open for manual testing. Save and close all Office applications before the next build.'
   Write-Host 'Office now loads this checkout. To restore an installed copy later, close Office and rerun its installer.'

@@ -1,5 +1,7 @@
 #include "Protocol.h"
 #include <wincrypt.h>
+#include <shlwapi.h>
+#include <xmllite.h>
 #include <array>
 #include <cmath>
 
@@ -22,7 +24,7 @@ Json ParseRequest(const std::string& message) {
     throw std::runtime_error("Invalid native protocol request.");
   }
   static const std::unordered_set<std::string> allowed = {
-    "initialize", "getSelectedImage", "captureTarget", "getPageDimensions", "insertImage", "releaseTarget"
+    "initialize", "saveDraft", "getSelectedImage", "captureTarget", "getPageDimensions", "insertImage", "releaseTarget"
   };
   if (!allowed.count(request["method"].get<std::string>())) {
     throw std::runtime_error("Unknown native operation.");
@@ -33,55 +35,40 @@ static void ValidateSource(const std::string& code) {
   if (code.empty() || code.size() > kMaxSourceBytes) throw std::runtime_error("Invalid Mermaid source size.");
   Wide(code); // Reject malformed UTF-8 instead of silently replacing characters.
 }
+Json ValidateDraft(const Json& draft) {
+  const auto code = draft.at("code").get<std::string>();
+  if (code.size() > kMaxSourceBytes) throw std::runtime_error("The draft is too large.");
+  Wide(code); // An empty editor is a valid draft, unlike an inserted diagram.
+  const auto theme = draft.at("theme").get<std::string>();
+  const auto format = draft.at("format").get<std::string>();
+  if ((theme != "default" && theme != "dark" && theme != "forest" && theme != "neutral") ||
+      (format != "png" && format != "svg")) throw std::runtime_error("Invalid draft settings.");
+  Json loaded = nullptr;
+  if (draft.contains("loadedImage") && !draft["loadedImage"].is_null()) {
+    const auto id = draft["loadedImage"].at("id").get<std::string>();
+    const auto source = draft["loadedImage"].at("code").get<std::string>();
+    if (id.empty() || id.size() > 512) throw std::runtime_error("Invalid draft image identity.");
+    Wide(id);
+    ValidateSource(source);
+    loaded = {{"id", id}, {"code", source}};
+  }
+  return {{"code", code}, {"theme", theme}, {"format", format}, {"loadedImage", loaded}};
+}
 std::string EncodeSource(const std::string& code) {
   ValidateSource(code);
+  // JSON escapes tabs/CRLF before Office can normalize alternative text.
+  // Store the versioned source on the drawing, not in image bytes.
   return "MermaidSource:v1:" + Json({{"code", code}}).dump();
 }
 std::optional<std::string> DecodeSource(const std::string& metadata) {
   constexpr char prefix[] = "MermaidSource:v1:";
-  if (metadata.empty() || metadata.size() > kMaxSourceBytes * 6 + 100) return {};
+  if (metadata.size() > kMaxSourceBytes * 6 + 100 || metadata.rfind(prefix, 0) != 0) return {};
   try {
-    if (metadata.rfind("MermaidSource:", 0) != 0) {
-      ValidateSource(metadata);
-      return metadata; // Legacy Word metadata.
-    }
-    if (metadata.rfind(prefix, 0) != 0) return {};
     const auto json = Json::parse(metadata.substr(sizeof(prefix) - 1));
     const auto code = json.at("code").get<std::string>();
     ValidateSource(code);
     return code;
   } catch (...) { return {}; }
-}
-std::vector<std::string> EncodeTags(const std::string& code) {
-  ValidateSource(code);
-  constexpr char digits[] = "0123456789ABCDEF";
-  std::string hex;
-  hex.reserve(code.size() * 2);
-  for (unsigned char byte : code) {
-    hex += digits[byte >> 4];
-    hex += digits[byte & 15];
-  }
-  std::vector<std::string> chunks;
-  for (size_t i = 0; i < hex.size(); i += kTagChunkSize) chunks.push_back(hex.substr(i, kTagChunkSize));
-  return chunks;
-}
-std::string DecodeTags(const std::vector<std::string>& tags) {
-  if (tags.empty() || tags.size() > (kMaxSourceBytes * 2 + kTagChunkSize - 1) / kTagChunkSize)
-    throw std::runtime_error("Invalid Mermaid tag count.");
-  auto digit = [](char ch) -> unsigned char {
-    if (ch >= '0' && ch <= '9') return static_cast<unsigned char>(ch - '0');
-    if (ch >= 'A' && ch <= 'F') return static_cast<unsigned char>(ch - 'A' + 10);
-    throw std::runtime_error("Invalid Mermaid source tag.");
-  };
-  std::string source;
-  for (const auto& chunk : tags) {
-    if (chunk.empty() || chunk.size() > kTagChunkSize || chunk.size() % 2)
-      throw std::runtime_error("Incomplete Mermaid source tags.");
-    for (size_t i = 0; i < chunk.size(); i += 2)
-      source += static_cast<char>((digit(chunk[i]) << 4) | digit(chunk[i + 1]));
-  }
-  ValidateSource(source);
-  return source;
 }
 std::vector<unsigned char> DecodePng(const std::string& base64) {
   if (base64.empty() || base64.size() > 32 * 1024 * 1024 || base64.size() % 4)
@@ -106,6 +93,40 @@ std::vector<unsigned char> DecodePng(const std::string& base64) {
   if (!width || !height || width > 16384 || height > 16384 ||
       static_cast<uint64_t>(width) * height > 64000000) throw std::runtime_error("PNG dimensions are too large.");
   return bytes;
+}
+std::vector<unsigned char> DecodeSvg(const std::string& svg) {
+  if (svg.empty() || svg.size() > kMaxSvgBytes) throw std::runtime_error("Invalid SVG size.");
+  Wide(svg); // The bridge and the temporary SVG file both use UTF-8.
+  CComPtr<IStream> stream;
+  stream.Attach(SHCreateMemStream(reinterpret_cast<const BYTE*>(svg.data()), static_cast<UINT>(svg.size())));
+  if (!stream) throw std::runtime_error("Could not read the SVG image.");
+  CComPtr<IXmlReader> reader;
+  Check(CreateXmlReader(__uuidof(IXmlReader), reinterpret_cast<void**>(&reader), nullptr), "Could not inspect SVG XML");
+  Check(reader->SetProperty(XmlReaderProperty_DtdProcessing, DtdProcessing_Prohibit), "Could not disable SVG DTDs");
+  Check(reader->SetProperty(XmlReaderProperty_MaxElementDepth, 256), "Could not limit SVG nesting");
+  Check(reader->SetInput(stream), "Could not read SVG XML");
+  bool rootSeen = false;
+  XmlNodeType type;
+  HRESULT status;
+  while ((status = reader->Read(&type)) == S_OK) {
+    if (type == XmlNodeType_ProcessingInstruction)
+      throw std::runtime_error("SVG processing instructions are not supported.");
+    if (type != XmlNodeType_Element) continue;
+    const wchar_t* name = nullptr;
+    Check(reader->GetLocalName(&name, nullptr), "Invalid SVG element");
+    if (!rootSeen) {
+      const wchar_t* ns = nullptr;
+      Check(reader->GetNamespaceUri(&ns, nullptr), "Invalid SVG namespace");
+      if (wcscmp(name, L"svg") || wcscmp(ns, L"http://www.w3.org/2000/svg"))
+        throw std::runtime_error("Expected an SVG image.");
+      rootSeen = true;
+    }
+    if (!wcscmp(name, L"script") || !wcscmp(name, L"foreignObject"))
+      throw std::runtime_error("SVG must contain only exportable diagram content.");
+  }
+  Check(status, "Invalid SVG XML");
+  if (!rootSeen) throw std::runtime_error("Expected an SVG image.");
+  return {svg.begin(), svg.end()};
 }
 bool IsTrustedPage(const std::wstring& uri) {
   return uri == L"https://mermaid.office.local/index.html";

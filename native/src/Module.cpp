@@ -67,8 +67,8 @@ STDAPI DllRegisterServer() {
     RegisterClass(CLSID_MermaidPane, kPaneProgId, path, true);
     for (const auto* host : {L"Word", L"Excel", L"PowerPoint"}) {
       const auto addinKey = std::wstring(L"Software\\Microsoft\\Office\\") + host + L"\\Addins\\" + kAddinProgId;
-      SetString(addinKey, L"FriendlyName", L"Mermaid Editor");
-      SetString(addinKey, L"Description", L"Edit and insert Mermaid diagrams in Office");
+      SetString(addinKey, L"FriendlyName", L"Graphloom");
+      SetString(addinKey, L"Description", L"Create, preview, and re-edit Mermaid diagrams in Office, with source saved in your documents");
       ATL::CRegKey key;
       Check(HRESULT_FROM_WIN32(key.Open(HKEY_CURRENT_USER, addinKey.c_str(), KEY_SET_VALUE)), "Cannot configure add-in startup");
       Check(HRESULT_FROM_WIN32(key.SetDWORDValue(L"LoadBehavior", 3)), "Cannot configure add-in startup");

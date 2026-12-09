@@ -8,8 +8,16 @@ import {
   tokens,
   Dropdown,
   Option,
+  SplitButton,
+  Menu,
+  MenuTrigger,
+  MenuPopover,
+  MenuList,
+  MenuItemRadio,
 } from "@fluentui/react-components";
-import CodeMirror from "@uiw/react-codemirror";
+// ExternalChange marks the editor updates that @uiw/react-codemirror makes when
+// the `value` prop changes, so an example or image overwrite stays its own undo step.
+import CodeMirror, { ExternalChange } from "@uiw/react-codemirror";
 import mermaidLanguageExtensions, { mermaidCompletion } from "./mermaidLanguage";
 import {
   mermaidHighlightStyle,
@@ -21,19 +29,35 @@ import { mermaidLinter } from "./mermaidLinter";
 import { autocompletion } from "@codemirror/autocomplete";
 import { syntaxHighlighting } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
+import { undo, redo, undoDepth, redoDepth, history } from "@codemirror/commands";
 import { foldByIndent } from "codemirror-lang-mermaid";
-import { insertDiagram, getSelectedMermaidImage } from "../taskpane";
+import { insertDiagram } from "../taskpane";
+import { observeSelectedImage } from "../hosts/selectionObserver";
+import { reconcileSelectedImage } from "../hosts/imageSelection";
+import { nativeRequest } from "../hosts/nativeBridge";
 import { readSvgGeometry, fitIntoBox } from "../utils/diagramUtils";
 import { DIAGRAM_EXAMPLES } from "../utils/diagramExamples";
 import { loadMermaidRenderer } from "../utils/mermaidRuntime";
 import { isSystemDark, subscribeSystemThemeChange } from "../utils/systemTheme";
 import { markStartup } from "../utils/startupPerformance";
 
-import { AddRegular, SubtractRegular, ArrowResetRegular } from "@fluentui/react-icons";
+import {
+  AddRegular,
+  SubtractRegular,
+  ArrowResetRegular,
+  ArrowUndoRegular,
+  ArrowRedoRegular,
+  CheckmarkFilled,
+} from "@fluentui/react-icons";
 
 const DEFAULT_DIAGRAM = DIAGRAM_EXAMPLES[0].code;
 const PREVIEW_DEBOUNCE_MS = 200;
-const SELECTION_CHECK_INTERVAL_MS = 1500;
+const DRAFT_SAVE_DEBOUNCE_MS = 300;
+// How long a "no diagram image selected" reading must persist before the loaded
+// image is forgotten. The poll can miss the image for one tick while Office is
+// busy; reopening the same image would otherwise push a new history event and
+// clear the redo branch.
+const IMAGE_DESELECT_GRACE_MS = 4000;
 const MERMAID_THEMES = [
   { value: "default", label: "Default" },
   { value: "dark", label: "Dark" },
@@ -42,7 +66,7 @@ const MERMAID_THEMES = [
 ];
 const OFFICE_STATUS_MESSAGES = {
   unavailable:
-    "Open Mermaid Editor from the Insert tab in Word, Excel or PowerPoint to insert diagrams.",
+    "Open Graphloom from the Insert tab in Word, Excel or PowerPoint to insert diagrams.",
   error: "Could not connect to Office. Reopen the pane to try again.",
 };
 const markEditorReady = () => markStartup("editor-ready");
@@ -69,6 +93,16 @@ const createEditorExtensions = (isDark) => [
   mermaidLinter,
   foldByIndent(),
   EditorView.lineWrapping,
+  // Undo groups adjacent edits within ~500ms into one step, which would swallow
+  // a draft that an example or image overwrote right after typing. Keeping
+  // value-prop overwrites out of that grouping leaves them as a step of their own.
+  // minDepth is raised from the default 100 because a full branch drops its
+  // oldest step, and for the redo branch that step is the state the current
+  // undo series started from.
+  history({
+    minDepth: 100,
+    joinToEvent: (transaction, isAdjacent) => !transaction.annotation(ExternalChange) && isAdjacent,
+  }),
 ];
 
 const EDITOR_BASIC_SETUP = {
@@ -116,6 +150,23 @@ const useStyles = makeStyles({
     gap: "8px",
     marginBottom: "8px",
   },
+  editorHeaderLeft: {
+    display: "flex",
+    alignItems: "center",
+    gap: "8px",
+    flexWrap: "wrap",
+  },
+  historyControls: {
+    display: "flex",
+    gap: "2px",
+  },
+  historyButton: {
+    minWidth: "26px",
+    width: "26px",
+    height: "26px",
+    padding: 0,
+    justifyContent: "center",
+  },
   dropdownSelector: {
     minWidth: "150px",
     maxWidth: "100%",
@@ -134,6 +185,34 @@ const useStyles = makeStyles({
     '&[aria-selected="true"]:hover, &[aria-checked="true"]:hover': {
       backgroundColor: tokens.colorBrandBackground2Hover,
     },
+  },
+  formatMenu: {
+    minWidth: "160px",
+    border: "none",
+    outline: `1px solid ${tokens.colorTransparentStroke}`,
+    padding: tokens.spacingHorizontalXS,
+  },
+  formatOption: {
+    alignItems: "center",
+    color: tokens.colorNeutralForeground1,
+    padding: `${tokens.spacingVerticalSNudge} ${tokens.spacingHorizontalS}`,
+    "&:hover": {
+      color: tokens.colorNeutralForeground1Hover,
+    },
+  },
+  formatCheckmark: {
+    width: "auto",
+    height: "auto",
+    fontSize: tokens.fontSizeBase400,
+    marginTop: 0,
+    marginLeft: `calc(${tokens.spacingHorizontalXXS} * -1)`,
+    marginRight: tokens.spacingHorizontalXXS,
+    "& svg": {
+      display: "block",
+    },
+  },
+  formatOptionContent: {
+    padding: 0,
   },
   codeMirrorWrapper: {
     border: `1px solid ${tokens.colorNeutralStroke1}`,
@@ -216,6 +295,16 @@ const useStyles = makeStyles({
   error: {
     color: tokens.colorPaletteRedForeground1,
     fontWeight: tokens.fontWeightSemibold,
+  },
+  conflict: {
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "flex-start",
+    gap: tokens.spacingVerticalS,
+    padding: tokens.spacingVerticalM,
+    borderRadius: tokens.borderRadiusMedium,
+    backgroundColor: tokens.colorNeutralBackground2,
+    color: tokens.colorNeutralForeground1,
   },
   buttonContainer: {
     position: "sticky",
@@ -316,7 +405,11 @@ const CenteredDropdown = (props) => {
   );
 };
 
-const MermaidEditor = ({ officeStatus = "connecting" }) => {
+const MermaidEditor = ({
+  officeStatus = "connecting",
+  officeFormats = ["png"],
+  recoveredDraft = null,
+}) => {
   const styles = useStyles();
   const isOfficeReady = officeStatus === "ready";
   const [code, setCode] = React.useState(DEFAULT_DIAGRAM);
@@ -325,9 +418,19 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
   const [hasCompletedInitialRender, setHasCompletedInitialRender] = React.useState(false);
   const [isInserting, setIsInserting] = React.useState(false);
   const [theme, setTheme] = React.useState("default");
+  const [format, setFormat] = React.useState("png");
   const codeRef = React.useRef(DEFAULT_DIAGRAM);
-  const savedDraftRef = React.useRef(null);
-  const selectedImageRef = React.useRef(null);
+  // Two separate facts, because asynchronous selection updates cannot safely merge
+  // them: which image the document selection points at (the replace target), and
+  // which image's source is already loaded in the editor (overwrite dedup).
+  const activeImageRef = React.useRef(null);
+  const loadedImageRef = React.useRef(null);
+  const [selectionConflict, setSelectionConflict] = React.useState(null);
+  const recoveredDraftRef = React.useRef(false);
+  const lastImageSeenAtRef = React.useRef(0);
+  const editorViewRef = React.useRef(null);
+  const [canUndo, setCanUndo] = React.useState(false);
+  const [canRedo, setCanRedo] = React.useState(false);
   const [isDragging, setIsDragging] = React.useState(false);
   const [startDragX, setStartDragX] = React.useState(0);
   const [startDragY, setStartDragY] = React.useState(0);
@@ -342,11 +445,15 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
   const renderVersionRef = React.useRef(0);
   const insertionInProgressRef = React.useRef(false);
   const debounceTimerRef = React.useRef(null);
+  const immediatePreviewCodeRef = React.useRef(null);
 
+  const isFormatDisabled = isInserting || officeFormats.length < 2;
   const canInsert =
     isOfficeReady &&
+    officeFormats.includes(format) &&
     renderedDiagram?.code === code &&
     renderedDiagram?.theme === theme &&
+    !selectionConflict &&
     !isInserting;
 
   React.useEffect(() => {
@@ -365,9 +472,25 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
     [code]
   );
 
+  // Overwriting the input (example or selected image) is a normal editor change,
+  // so CodeMirror's own history keeps the replaced text one Undo away.
+  const historyListener = React.useMemo(
+    () =>
+      EditorView.updateListener.of((update) => {
+        if (!update.docChanged) {
+          return;
+        }
+        const nextUndo = undoDepth(update.state) > 0;
+        const nextRedo = redoDepth(update.state) > 0;
+        setCanUndo((previous) => (previous === nextUndo ? previous : nextUndo));
+        setCanRedo((previous) => (previous === nextRedo ? previous : nextRedo));
+      }),
+    []
+  );
+
   const editorExtensions = React.useMemo(
-    () => createEditorExtensions(isDarkSystemTheme),
-    [isDarkSystemTheme]
+    () => [...createEditorExtensions(isDarkSystemTheme), historyListener],
+    [isDarkSystemTheme, historyListener]
   );
 
   const invalidateRenderedDiagram = React.useCallback(() => {
@@ -387,33 +510,94 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
     [invalidateRenderedDiagram]
   );
 
+  // Examples and selected images overwrite the whole input. They are pushed
+  // straight into the editor instead of waiting for the controlled `value` prop:
+  // that sync sits behind a 200ms typing latch, so an overwrite issued right
+  // after typing could land late and be skipped by an Undo made in between.
+  // A direct dispatch applies at once and records one history step, which is
+  // what makes the overwrite itself undoable (and redoable).
+  const overwriteCode = React.useCallback(
+    (newCode) => {
+      if (newCode === codeRef.current) {
+        return;
+      }
+      codeRef.current = newCode;
+      immediatePreviewCodeRef.current = newCode;
+      invalidateRenderedDiagram();
+      setCode(newCode);
+      const view = editorViewRef.current;
+      if (!view) {
+        return;
+      }
+      const currentCode = view.state.doc.toString();
+      if (currentCode === newCode) {
+        return;
+      }
+      view.dispatch({
+        changes: { from: 0, to: currentCode.length, insert: newCode },
+        // Keeps @uiw from echoing this back through onChange, and keeps the step
+        // out of the 500ms typing group so Undo reverts the overwrite alone.
+        annotations: ExternalChange.of(true),
+        selection: { anchor: 0 },
+        scrollIntoView: true,
+      });
+    },
+    [invalidateRenderedDiagram]
+  );
+
+  const handleEditorCreate = React.useCallback((view) => {
+    editorViewRef.current = view;
+    markEditorReady();
+  }, []);
+
+  // Undo/redo run on CodeMirror's history, which already records the example and
+  // image overwrites above as ordinary changes.
+  const handleUndo = React.useCallback(() => {
+    const view = editorViewRef.current;
+    if (view) {
+      undo(view);
+      view.focus();
+    }
+  }, []);
+
+  const handleRedo = React.useCallback(() => {
+    const view = editorViewRef.current;
+    if (view) {
+      redo(view);
+      view.focus();
+    }
+  }, []);
+
+  // Selecting a diagram image replaces the input with that image's source. The
+  // replacement is unconditional: any typed draft is discarded and stays
+  // recoverable through the editor's Undo. Deselecting only drops the replace
+  // target so the next insert becomes a new image.
   const applySelectedImage = React.useCallback(
     (image) => {
-      if (image) {
-        const normalizedCode = image.code.replace(/\r\n?/g, "\n");
-        const previous = selectedImageRef.current;
-        // Focus and duplicate selection events must preserve unsaved image edits.
-        if (previous?.id === image.id && previous?.code === normalizedCode) {
-          previous.originalCode = image.code;
-          return;
+      if (!image) {
+        activeImageRef.current = null;
+        setSelectionConflict(null);
+        // Keep the baseline through brief selection gaps without resetting undo.
+        if (Date.now() - lastImageSeenAtRef.current > IMAGE_DESELECT_GRACE_MS) {
+          loadedImageRef.current = null;
         }
-        if (savedDraftRef.current === null) {
-          savedDraftRef.current = codeRef.current;
-        }
-        selectedImageRef.current = { id: image.id, code: normalizedCode, originalCode: image.code };
-        handleCodeChange(normalizedCode);
+        return;
+      }
+      lastImageSeenAtRef.current = Date.now();
+      const next = reconcileSelectedImage(loadedImageRef.current, image, codeRef.current);
+      activeImageRef.current = next.activeImage;
+      loadedImageRef.current = next.loadedImage;
+      setSelectionConflict((current) =>
+        current?.id === next.conflict?.id && current?.code === next.conflict?.code
+          ? current
+          : next.conflict
+      );
+      if (next.codeToLoad !== undefined) {
+        overwriteCode(next.codeToLoad);
         setError("");
-      } else {
-        selectedImageRef.current = null;
-        if (savedDraftRef.current !== null) {
-          const draft = savedDraftRef.current;
-          savedDraftRef.current = null;
-          handleCodeChange(draft);
-          setError("");
-        }
       }
     },
-    [handleCodeChange]
+    [overwriteCode]
   );
 
   const clearPreviewAnimationFrame = React.useCallback(() => {
@@ -672,6 +856,7 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
 
   React.useEffect(() => {
     let isActive = true;
+    const controller = new AbortController();
     const version = renderVersionRef.current;
     setRenderedDiagram(null);
 
@@ -684,7 +869,11 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
         const renderId = `mermaid-diagram-${renderIndexRef.current++}`;
         console.log("Rendering Mermaid diagram with ID:", renderId);
         const { renderMermaidSvg } = await loadMermaidRenderer();
-        const { svg } = await renderMermaidSvg(renderId, code, mermaidConfig);
+        if (!isActive) return;
+        const { svg } = await renderMermaidSvg(renderId, code, mermaidConfig, {
+          preview: true,
+          signal: controller.signal,
+        });
         console.log("Mermaid diagram rendered successfully, SVG length:", svg.length);
 
         if (!isActive || version !== renderVersionRef.current || !previewRef.current) {
@@ -699,7 +888,7 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
 
         schedulePreviewSizing();
       } catch (err) {
-        if (!isActive || version !== renderVersionRef.current) {
+        if (!isActive || err?.name === "AbortError" || version !== renderVersionRef.current) {
           return;
         }
 
@@ -715,16 +904,19 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
       }
     };
 
-    // Render the initial example immediately; debounce subsequent edits.
+    // Complete sources (images/examples) can render now; only typing needs a debounce.
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
     }
 
-    const initialDelay = renderIndexRef.current === 0 ? 0 : PREVIEW_DEBOUNCE_MS;
+    const immediate = renderIndexRef.current === 0 || immediatePreviewCodeRef.current === code;
+    immediatePreviewCodeRef.current = null;
+    const initialDelay = immediate ? 0 : PREVIEW_DEBOUNCE_MS;
     debounceTimerRef.current = setTimeout(renderDiagram, initialDelay);
 
     return () => {
       isActive = false;
+      controller.abort();
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
       }
@@ -746,58 +938,40 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
     [clearPreviewAnimationFrame]
   );
 
-  // Check for selected images when component mounts or when selection might change
+  // A browser retry reuses the native host's in-memory draft. Restore its source
+  // baseline too, so a changed document still requires conflict resolution.
   React.useEffect(() => {
-    if (!isOfficeReady) {
+    if (!isOfficeReady || recoveredDraftRef.current) return;
+    recoveredDraftRef.current = true;
+    if (!recoveredDraft || codeRef.current !== DEFAULT_DIAGRAM) return;
+    loadedImageRef.current = recoveredDraft.loadedImage;
+    lastImageSeenAtRef.current = Date.now();
+    overwriteCode(recoveredDraft.code);
+    setTheme(recoveredDraft.theme);
+    if (officeFormats.includes(recoveredDraft.format)) setFormat(recoveredDraft.format);
+  }, [isOfficeReady, recoveredDraft, officeFormats, overwriteCode]);
+
+  React.useEffect(() => {
+    if (!isOfficeReady || isInserting) return undefined;
+    const timer = setTimeout(() => {
+      nativeRequest("saveDraft", {
+        code: codeRef.current,
+        theme,
+        format,
+        loadedImage: loadedImageRef.current,
+      }).catch(() => {});
+    }, DRAFT_SAVE_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [isOfficeReady, isInserting, code, theme, format, selectionConflict]);
+
+  // Restart after insertion (including failures) to read selections missed while
+  // rendering/writing, even when focus never leaves the pane.
+  React.useEffect(() => {
+    if (!isOfficeReady || isInserting) {
       return undefined;
     }
-    let isMounted = true;
-    let selectionCheckInProgress = false;
-    let selectionCheckPending = false;
-
-    const checkSelectedImage = async () => {
-      if (!isMounted || insertionInProgressRef.current) {
-        return;
-      }
-      if (selectionCheckInProgress) {
-        selectionCheckPending = true;
-        return;
-      }
-
-      selectionCheckInProgress = true;
-      selectionCheckPending = false;
-
-      try {
-        const image = await getSelectedMermaidImage();
-        if (!isMounted || selectionCheckPending || insertionInProgressRef.current) {
-          return;
-        }
-
-        applySelectedImage(image);
-      } catch {
-        // Busy dialogs and inactive windows must not discard the current draft.
-      } finally {
-        selectionCheckInProgress = false;
-        if (isMounted && selectionCheckPending) {
-          checkSelectedImage();
-        }
-      }
-    };
-
-    // Read the document only after the native handshake completes.
-    checkSelectedImage();
-
-    // Add focus listener to check for selection changes when user returns to the task pane
-    window.addEventListener("focus", checkSelectedImage);
-    const selectionTimer = window.setInterval(checkSelectedImage, SELECTION_CHECK_INTERVAL_MS);
-
-    return () => {
-      isMounted = false;
-      window.removeEventListener("focus", checkSelectedImage);
-      window.clearInterval(selectionTimer);
-      selectionCheckPending = false;
-    };
-  }, [isOfficeReady, applySelectedImage]);
+    return observeSelectedImage(applySelectedImage, () => insertionInProgressRef.current);
+  }, [isOfficeReady, isInserting, applySelectedImage]);
 
   // Follow the system theme using the same detection as the Fluent provider.
   React.useEffect(() => {
@@ -824,9 +998,10 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
 
     const diagram = renderedDiagram;
     const insertOptions = {
+      format,
       scale: viewRef.current.scale,
-      expectedImage: selectedImageRef.current
-        ? { id: selectedImageRef.current.id, code: selectedImageRef.current.originalCode }
+      expectedImage: activeImageRef.current
+        ? { id: activeImageRef.current.id, code: activeImageRef.current.originalCode }
         : null,
     };
     insertionInProgressRef.current = true;
@@ -838,7 +1013,13 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
       // Insert the exact render shown in the preview, before its display zoom.
       // The shared renderer already converts HTML labels to exportable SVG.
       const inserted = await insertDiagram(diagram.svg, diagram.code, insertOptions);
-      applySelectedImage(inserted);
+      // Insertion leaves the image unselected. Drop the replace target so the next
+      // click inserts again, but keep the loaded-image memory: the selection poll
+      // can still report the just-replaced image and must not reload its old source.
+      activeImageRef.current = null;
+      loadedImageRef.current = inserted ? { id: inserted.id, code: inserted.code } : null;
+      lastImageSeenAtRef.current = Date.now();
+      setSelectionConflict(null);
     } catch (err) {
       console.error("Insert diagram error:", err);
       setError(getErrorMessage(err));
@@ -851,13 +1032,39 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
   const previewContainerClassName = styles.previewContainer;
 
   return (
-    <section className={styles.root} aria-label="Mermaid editor">
+    <section className={styles.root} aria-label="Graphloom">
       <div className={styles.editorPreview}>
         <Field className={styles.editorField}>
           <div className={styles.editorHeader}>
-            <Text size="300" weight="semibold">
-              Mermaid Code
-            </Text>
+            <div className={styles.editorHeaderLeft}>
+              <Text size="300" weight="semibold">
+                Mermaid Code
+              </Text>
+              <div className={styles.historyControls}>
+                <Button
+                  size="small"
+                  appearance="subtle"
+                  className={styles.historyButton}
+                  onClick={handleUndo}
+                  disabled={!canUndo}
+                  aria-label="Undo"
+                  title="Undo (Ctrl+Z)"
+                >
+                  <ArrowUndoRegular />
+                </Button>
+                <Button
+                  size="small"
+                  appearance="subtle"
+                  className={styles.historyButton}
+                  onClick={handleRedo}
+                  disabled={!canRedo}
+                  aria-label="Redo"
+                  title="Redo (Ctrl+Y)"
+                >
+                  <ArrowRedoRegular />
+                </Button>
+              </div>
+            </div>
             <CenteredDropdown
               placeholder="Example"
               aria-label="Example"
@@ -866,7 +1073,7 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
               onOptionSelect={(event, data) => {
                 const example = DIAGRAM_EXAMPLES.find((item) => item.id === data.optionValue);
                 if (example) {
-                  handleCodeChange(example.code);
+                  overwriteCode(example.code);
                 }
               }}
             >
@@ -886,7 +1093,7 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
             <CodeMirror
               value={code}
               onChange={handleCodeChange}
-              onCreateEditor={markEditorReady}
+              onCreateEditor={handleEditorCreate}
               height="260px"
               theme="none"
               extensions={editorExtensions}
@@ -974,19 +1181,77 @@ const MermaidEditor = ({ officeStatus = "connecting" }) => {
           {OFFICE_STATUS_MESSAGES[officeStatus]}
         </Text>
       )}
+      {selectionConflict && (
+        <div role="alert" className={styles.conflict}>
+          <Text>
+            This diagram changed in the document. Your draft is preserved. Load the document version
+            before replacing it, or deselect the diagram to insert your draft separately.
+          </Text>
+          <Button
+            onClick={() => {
+              loadedImageRef.current = null;
+              applySelectedImage(selectionConflict);
+            }}
+          >
+            Load document version
+          </Button>
+        </div>
+      )}
       <div className={styles.buttonContainer}>
-        <Button
-          appearance="primary"
-          onClick={handleInsertDiagram}
-          disabled={!canInsert}
-          aria-label="Insert | Replace"
-          title="Insert or replace as PNG"
+        <Menu
+          checkedValues={{ format: [format] }}
+          onCheckedValueChange={(event, data) => {
+            if (data.name === "format" && data.checkedItems.length) {
+              setFormat(data.checkedItems[0]);
+            }
+          }}
         >
-          Insert | Replace
-          <span className={styles.formatLabel} aria-hidden="true">
-            PNG
-          </span>
-        </Button>
+          <MenuTrigger disableButtonEnhancement>
+            {(triggerProps) => (
+              <SplitButton
+                appearance="primary"
+                primaryActionButton={{
+                  onClick: handleInsertDiagram,
+                  disabled: !canInsert,
+                  "aria-label": "Insert | Replace",
+                  title: `Insert or replace as ${format.toUpperCase()}`,
+                }}
+                menuButton={{
+                  ...triggerProps,
+                  disabled: isFormatDisabled,
+                  "aria-label": `Insert format: ${format.toUpperCase()}`,
+                  title: "Choose PNG or SVG",
+                }}
+              >
+                Insert | Replace
+                <span className={styles.formatLabel} aria-hidden="true">
+                  {format.toUpperCase()}
+                </span>
+              </SplitButton>
+            )}
+          </MenuTrigger>
+          <MenuPopover className={styles.formatMenu}>
+            <MenuList>
+              {["png", "svg"]
+                .filter((value) => officeFormats.includes(value))
+                .map((value) => (
+                  <MenuItemRadio
+                    key={value}
+                    name="format"
+                    value={value}
+                    className={mergeClasses(styles.formatOption, styles.dropdownOption)}
+                    checkmark={{
+                      className: styles.formatCheckmark,
+                      children: <CheckmarkFilled />,
+                    }}
+                    content={{ className: styles.formatOptionContent }}
+                  >
+                    {value.toUpperCase()}
+                  </MenuItemRadio>
+                ))}
+            </MenuList>
+          </MenuPopover>
+        </Menu>
       </div>
       {error && (
         <div role="alert" className={styles.error}>

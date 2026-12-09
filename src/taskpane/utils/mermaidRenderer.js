@@ -10,6 +10,16 @@ import { normalizeWordSvgStyles } from "./wordSvgStyles";
 let renderQueue = Promise.resolve();
 let renderViewport = null;
 let externalDiagramsReady = null;
+let latestPreview = 0;
+let latestValidation = 0;
+
+function checkCancelled(signal, superseded = false) {
+  if (signal?.aborted || superseded) {
+    const error = new Error("The diagram request was superseded.");
+    error.name = "AbortError";
+    throw error;
+  }
+}
 
 function ensureExternalDiagrams() {
   if (!externalDiagramsReady) {
@@ -138,9 +148,15 @@ function centerStateExportLabels(svg) {
   return new XMLSerializer().serializeToString(doc);
 }
 
-export function renderMermaidSvg(id, code, config) {
+export function renderMermaidSvg(id, code, config, options = {}) {
+  // Only preview requests supersede one another. Other callers may need every
+  // result (for example exports), and continue to use the same serialized queue.
+  const revision = options.preview ? ++latestPreview : 0;
+  const check = () => checkCancelled(options.signal, revision && revision !== latestPreview);
   const request = renderQueue.then(async () => {
+    check();
     await ensureExternalDiagrams();
+    check();
     mermaid.initialize({
       // Leave layout unset so each diagram uses Mermaid's native default
       // (currently ELK for graph layouts, cose-bilkent for mindmaps). Caller
@@ -154,7 +170,9 @@ export function renderMermaidSvg(id, code, config) {
     // Validate before rendering: Mermaid may leave an error SVG in the page
     // when render() receives invalid syntax, even with suppressErrorRendering.
     await mermaid.parse(renderCode);
+    check();
     const result = await mermaid.render(id, renderCode, getRenderViewport());
+    check();
     // Normalise once, here, so preview and Word insertion never guess a size.
     const { svg: sized, geometry } = normalizeSvgSize(result.svg);
     // The canvas that rasterises the export SVG must not see a foreignObject,
@@ -176,9 +194,13 @@ export function renderMermaidSvg(id, code, config) {
   return request;
 }
 
-export function validateMermaidCode(code) {
+export function validateMermaidCode(code, options = {}) {
+  const revision = options.latest ? ++latestValidation : 0;
+  const check = () => checkCancelled(options.signal, revision && revision !== latestValidation);
   const request = renderQueue.then(async () => {
+    check();
     await ensureExternalDiagrams();
+    check();
     return mermaid.parse(code);
   });
 

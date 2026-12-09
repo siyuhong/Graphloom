@@ -1,6 +1,7 @@
 #pragma once
 #include "OfficeHost.h"
 #include "OfficeInterfaces.h"
+#include "SelectionEvents.h"
 #include <atlctl.h>
 #include <WebView2.h>
 #include <memory>
@@ -50,6 +51,10 @@ public:
     MESSAGE_HANDLER(WM_DESTROY, OnDestroy)
     MESSAGE_HANDLER(WM_SIZE, OnResize)
     MESSAGE_HANDLER(WM_SETFOCUS, OnFocus)
+    MESSAGE_HANDLER(WM_SHOWWINDOW, OnShow)
+    MESSAGE_HANDLER(WM_LBUTTONUP, OnRetry)
+    MESSAGE_HANDLER(WM_TIMER, OnTimer)
+    MESSAGE_HANDLER(kSelectionChangedMessage, OnSelectionChanged)
     CHAIN_MSG_MAP(ATL::CComControl<BrowserControl>)
     DEFAULT_REFLECTION_HANDLER()
   END_MSG_MAP()
@@ -59,23 +64,41 @@ public:
   LRESULT OnDestroy(UINT, WPARAM, LPARAM, BOOL&);
   LRESULT OnResize(UINT, WPARAM, LPARAM, BOOL&);
   LRESULT OnFocus(UINT, WPARAM, LPARAM, BOOL&);
+  LRESULT OnShow(UINT, WPARAM, LPARAM, BOOL&);
+  LRESULT OnRetry(UINT, WPARAM, LPARAM, BOOL&);
+  LRESULT OnTimer(UINT, WPARAM, LPARAM, BOOL&);
+  LRESULT OnSelectionChanged(UINT, WPARAM, LPARAM, BOOL&);
+  STDMETHOD(TranslateAccelerator)(LPMSG message) override;
   STDMETHOD(Bind)(IDispatch* application, IDispatch* window) override;
   STDMETHOD(Shutdown)() override;
+  STDMETHOD(EnsureReady)() override;
   STDMETHOD(GetTypeInfoCount)(UINT* count) override { if (!count) return E_POINTER; *count = 0; return S_OK; }
   STDMETHOD(GetTypeInfo)(UINT, LCID, ITypeInfo**) override { return DISP_E_BADINDEX; }
   STDMETHOD(GetIDsOfNames)(REFIID, LPOLESTR*, UINT, LCID, DISPID*) override { return DISP_E_UNKNOWNNAME; }
   STDMETHOD(Invoke)(DISPID, REFIID, LCID, WORD, DISPPARAMS*, VARIANT*, EXCEPINFO*, UINT*) override { return DISP_E_MEMBERNOTFOUND; }
   void FinalRelease() { Shutdown(); }
 private:
+  friend struct BrowserControlTestAccess;
   void Start();
   void Configure();
+  void CloseBrowser();
+  void NotifyFocus(bool focused);
+  void RefreshSelection(bool synchronize = false);
+  void UpdateSelectionTimer(bool visible);
+  bool IsEditorFocused() const;
   void ShowError(const std::string& error);
   std::unique_ptr<OfficeHost> host_;
+  SelectionEvents selectionEvents_;
+  bool selectionSyncPending_ = true;
+  HWND documentWindow_ = nullptr;
   CComPtr<ICoreWebView2Controller> controller_;
   CComPtr<ICoreWebView2> webview_;
   EventRegistrationToken messageToken_{}, navigationToken_{}, frameToken_{}, popupToken_{}, permissionToken_{};
-  bool started_ = false, disposed_ = false;
-  std::wstring error_ = L"Opening Mermaid Editor...";
+  EventRegistrationToken completedToken_{}, failedToken_{};
+  EventRegistrationToken gotFocusToken_{}, lostFocusToken_{};
+  bool started_ = false, disposed_ = false, failed_ = false;
+  unsigned long browserGeneration_ = 0;
+  std::wstring error_ = L"Opening Graphloom...";
 };
 OBJECT_ENTRY_AUTO(CLSID_MermaidPane, BrowserControl)
 } // namespace mermaid

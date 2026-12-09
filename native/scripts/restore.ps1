@@ -1,4 +1,7 @@
 $ErrorActionPreference = 'Stop'
+# npm launched from PowerShell 7 inherits its module paths, which hides
+# Get-FileHash from Windows PowerShell 5.1. Prefer the running engine's modules.
+$env:PSModulePath = [System.IO.Path]::Combine($PSHOME, 'Modules') + ';' + $env:PSModulePath
 $nativeRoot = Split-Path -Parent $PSScriptRoot
 $cacheRoot = Join-Path $nativeRoot '.cache'
 $downloads = Join-Path $cacheRoot 'downloads'

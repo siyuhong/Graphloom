@@ -83,9 +83,18 @@ export const mermaidLinter = linter(
 
     try {
       const { validateMermaidCode } = await loadMermaidRenderer();
-      await validateMermaidCode(code);
+      if (view.state.doc !== state.doc) return [];
+      await validateMermaidCode(code, {
+        latest: true,
+        signal: {
+          get aborted() {
+            return view.state.doc !== state.doc;
+          },
+        },
+      });
       return [];
     } catch (error) {
+      if (error?.name === "AbortError" || view.state.doc !== state.doc) return [];
       return [toDiagnostic(state, error)];
     }
   },

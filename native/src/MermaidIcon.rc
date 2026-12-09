@@ -1,0 +1,5 @@
+// The ribbon button reuses the PNG that the Office.js build lists in its manifest
+// (assets/icon-32.png on main), so both versions show the same mermaid logo.
+// The resource compiler embeds it verbatim; there is no copy to keep in sync.
+#define MERMAID_RIBBON_ICON 101
+MERMAID_RIBBON_ICON RCDATA "icon-32.png"

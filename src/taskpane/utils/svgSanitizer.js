@@ -8,7 +8,7 @@
 //   - architecture-beta icons that carry `iconText`.
 //
 // The shared preview/export renderer runs this converter so the SVG handed to
-// the canvas is rasterisable and preview uses the same labels as inserted PNG.
+// both PNG and SVG exports is portable, and preview uses the same labels.
 // Text is measured with a nominal character width: the goal is a readable label
 // that stays inside its box, not pixel-identical HTML layout.
 
@@ -22,7 +22,7 @@ const XLINK_NS = "http://www.w3.org/1999/xlink";
 // Work with complete XML attributes: replacing `href="https://..."` in a
 // string also matches the tail of `xlink:href`, leaving a broken `xlink:`.
 // Kanban ticket links use precisely that namespaced form.
-export function prepareSvgForRasterization(svg, rasterSize) {
+export function prepareSvgForExport(svg, imageSize) {
   const withNamespaces = svg.replace(/<svg\b([^>]*)>/i, (tag, attributes) => {
     const xmlns = /\sxmlns\s*=/.test(attributes) ? "" : ` xmlns="${SVG_NS}"`;
     const xlink = /\sxmlns:xlink\s*=/.test(attributes) ? "" : ` xmlns:xlink="${XLINK_NS}"`;
@@ -33,19 +33,19 @@ export function prepareSvgForRasterization(svg, rasterSize) {
     throw new Error("Invalid SVG XML: could not prepare the diagram image");
   }
 
-  if (rasterSize) {
+  if (imageSize) {
     const root = doc.documentElement;
     // Preserve the intrinsic coordinate system for callers without a viewBox.
     if (!root.hasAttribute("viewBox")) {
       const geometry = readSvgGeometry(root);
       root.setAttribute("viewBox", `0 0 ${geometry.width} ${geometry.height}`);
     }
-    root.setAttribute("width", String(rasterSize.width));
-    root.setAttribute("height", String(rasterSize.height));
+    root.setAttribute("width", String(imageSize.width));
+    root.setAttribute("height", String(imageSize.height));
     root.style.removeProperty("max-width");
     root.style.removeProperty("max-height");
-    root.style.setProperty("width", `${rasterSize.width}px`);
-    root.style.setProperty("height", `${rasterSize.height}px`);
+    root.style.setProperty("width", `${imageSize.width}px`);
+    root.style.setProperty("height", `${imageSize.height}px`);
   }
 
   for (const element of doc.getElementsByTagName("*")) {

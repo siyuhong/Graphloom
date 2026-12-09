@@ -17,6 +17,8 @@ const root = rootElement ? createRoot(rootElement) : undefined;
 const RootApp = ({ AppComponent }) => {
   const [isDark, setIsDark] = React.useState(isSystemDark);
   const [officeStatus, setOfficeStatus] = React.useState("connecting");
+  const [officeFormats, setOfficeFormats] = React.useState(["png"]);
+  const [recoveredDraft, setRecoveredDraft] = React.useState(null);
 
   React.useLayoutEffect(() => {
     markStartup("app-visible");
@@ -26,9 +28,11 @@ const RootApp = ({ AppComponent }) => {
     let active = true;
     const initializeOffice = async () => {
       try {
-        await waitForNativeReady();
+        const info = await waitForNativeReady();
         markStartup("office-ready");
         if (active) {
+          setOfficeFormats(info.formats);
+          setRecoveredDraft(info.draft ?? null);
           setOfficeStatus("ready");
         }
       } catch {
@@ -51,7 +55,11 @@ const RootApp = ({ AppComponent }) => {
 
   return (
     <FluentProvider theme={isDark ? webDarkTheme : webLightTheme}>
-      <AppComponent officeStatus={officeStatus} />
+      <AppComponent
+        officeStatus={officeStatus}
+        officeFormats={officeFormats}
+        recoveredDraft={recoveredDraft}
+      />
     </FluentProvider>
   );
 };

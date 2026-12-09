@@ -10,12 +10,16 @@ const useStyles = makeStyles({
   },
 });
 
-const App = ({ officeStatus }) => {
+const App = ({ officeStatus, officeFormats, recoveredDraft }) => {
   const styles = useStyles();
 
   return (
     <div className={styles.root}>
-      <MermaidEditor officeStatus={officeStatus} />
+      <MermaidEditor
+        officeStatus={officeStatus}
+        officeFormats={officeFormats}
+        recoveredDraft={recoveredDraft}
+      />
     </div>
   );
 };

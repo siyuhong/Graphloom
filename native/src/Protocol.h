@@ -8,16 +8,16 @@ namespace mermaid {
 using Json = nlohmann::json;
 inline constexpr size_t kMaxSourceBytes = 256 * 1024;
 inline constexpr size_t kMaxMessageBytes = 36 * 1024 * 1024;
-inline constexpr size_t kTagChunkSize = 200;
+inline constexpr size_t kMaxSvgBytes = 24 * 1024 * 1024;
 inline constexpr wchar_t kImageTitle[] = L"Mermaid Diagram";
 inline constexpr char kOrigin[] = "https://mermaid.office.local";
 std::string NewId();
 Json ParseRequest(const std::string& message);
+Json ValidateDraft(const Json& draft);
 std::string EncodeSource(const std::string& code);
 std::optional<std::string> DecodeSource(const std::string& metadata);
-std::vector<std::string> EncodeTags(const std::string& code);
-std::string DecodeTags(const std::vector<std::string>& tags);
 std::vector<unsigned char> DecodePng(const std::string& base64);
+std::vector<unsigned char> DecodeSvg(const std::string& svg);
 bool IsTrustedPage(const std::wstring& uri);
 
 // One-use, expiring capabilities. Never identify a write target by UI selection.

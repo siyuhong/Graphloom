@@ -1,0 +1,92 @@
+name: Graphloom Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: native-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read product version from CMake
+        id: version
+        shell: pwsh
+        run: |
+          $project = Get-Content -Raw -LiteralPath native/CMakeLists.txt
+          if ($project -notmatch 'project\(\s*Graphloom\s+VERSION\s+([0-9]+(\.[0-9]+)+)') {
+            throw 'Cannot read the product version from native/CMakeLists.txt.'
+          }
+          "version=$($Matches[1])" >> $env:GITHUB_OUTPUT
+          Write-Host "Product version: $($Matches[1])"
+
+      - name: Check version consistency and release availability
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $version = '${{ steps.version.outputs.version }}'
+          $package = Get-Content -Raw -LiteralPath package.json | ConvertFrom-Json
+          $lock = Get-Content -Raw -LiteralPath package-lock.json | ConvertFrom-Json -AsHashtable
+          $lockVersion = $lock['version']
+          $packages = $lock['packages']
+          $lockRootVersion = if ($packages -and $packages['']) { $packages[''].version } else { $null }
+          if ($package.version -ne $version -or $lockVersion -ne $version -or $lockRootVersion -ne $version) {
+            throw "Version mismatch: CMakeLists.txt=$version, package.json=$($package.version), package-lock.json=$lockVersion/$lockRootVersion."
+          }
+          $tag = "v$version"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) { throw "Release $tag already exists." }
+          gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tag" *> $null
+          if ($LASTEXITCODE -eq 0) { throw "Tag $tag already exists." }
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Lint, format check and unit tests
+        shell: pwsh
+        run: |
+          npm run lint; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run format:check; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm test; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build both architectures, run CTest and package installer
+        run: npm run package -- -InnoCompiler "C:\Program Files (x86)\Inno Setup 6"
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GraphloomSetup-${{ steps.version.outputs.version }}
+          path: native/artifacts/installer/GraphloomSetup-${{ steps.version.outputs.version }}.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Create GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          $setup = "native/artifacts/installer/GraphloomSetup-$version.exe"
+          if (!(Test-Path -LiteralPath $setup)) { throw "Installer was not created: $setup" }
+          gh release create "v$version" $setup `
+            --target "${{ github.sha }}" `
+            --title "Graphloom v$version" `
+            --generate-notes

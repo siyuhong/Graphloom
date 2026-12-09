@@ -1,16 +1,78 @@
 #include "OfficeHost.h"
 #include <filesystem>
+#include <fstream>
 #include <regex>
 #include <cmath>
 
 namespace mermaid {
 namespace {
-class TempPng {
+// Unchanged selections are still re-read after this age, so edits made in Office's own
+// panes (alt text) reach the editor without a selection change.
+constexpr ULONGLONG kSelectionMaxAgeMs = 3000;
+constexpr wchar_t kIdentityLogName[] = L"MermaidOfficeAddin\\identity.log";
+
+bool IdentityLoggingEnabled() noexcept {
+  static const bool enabled = [] {
+    wchar_t value[2]{};
+    return GetEnvironmentVariableW(L"MERMAID_OFFICE_DIAGNOSTICS", value, 2) == 1 && value[0] == L'1';
+  }();
+  return enabled;
+}
+
+std::filesystem::path IdentityLogPath() {
+  wchar_t base[MAX_PATH + 1]{};
+  DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH);
+  if (!length || length >= MAX_PATH) length = GetEnvironmentVariableW(L"TEMP", base, MAX_PATH);
+  if (!length || length >= MAX_PATH) return {};
+  return std::filesystem::path(base) / kIdentityLogName;
+}
+
+void ResetIdentityLog() {
+  if (!IdentityLoggingEnabled()) return;
+  const auto path = IdentityLogPath();
+  if (path.empty()) return;
+  std::error_code error;
+  std::filesystem::create_directories(path.parent_path(), error);
+  std::ofstream(path, std::ios::binary | std::ios::trunc);
+}
+
+void WriteIdentityLog(const std::string& message) noexcept {
+  try {
+    const auto path = IdentityLogPath();
+    if (path.empty()) return;
+    std::error_code error;
+    std::filesystem::create_directories(path.parent_path(), error);
+    SYSTEMTIME time{};
+    GetLocalTime(&time);
+    char prefix[64]{};
+    sprintf_s(prefix, "%04u-%02u-%02u %02u:%02u:%02u.%03u ", time.wYear, time.wMonth, time.wDay,
+      time.wHour, time.wMinute, time.wSecond, time.wMilliseconds);
+    std::ofstream file(path, std::ios::binary | std::ios::app);
+    file << prefix << message << '\n';
+  } catch (...) {
+    // Diagnostics must never change add-in behavior.
+  }
+}
+
+// Build diagnostic messages lazily: DescribeImage exports the entire Word
+// picture package, so even constructing a discarded log entry is expensive.
+template<typename BuildMessage>
+void TraceIdentity(BuildMessage&& build) noexcept {
+  if (!IdentityLoggingEnabled()) return;
+  try { WriteIdentityLog(build()); } catch (...) {}
+}
+
+std::string WordDrawingId(const std::wstring& xml) {
+  static const std::wregex docPr(L"<(?:[A-Za-z0-9_]+:)?docPr\\b[^>]*\\bid=\"([^\"]+)\"");
+  std::wsmatch match;
+  return std::regex_search(xml, match, docPr) ? Utf8(match[1].str()) : "range";
+}
+class TempImage {
 public:
-  explicit TempPng(const std::vector<unsigned char>& bytes) {
+  TempImage(const std::vector<unsigned char>& bytes, const wchar_t* extension) {
     wchar_t folder[MAX_PATH + 1]{};
     if (!GetTempPathW(MAX_PATH, folder)) throw std::runtime_error("No temporary folder is available.");
-    path_ = std::filesystem::path(folder) / (L"MermaidOffice-" + Wide(NewId()) + L".png");
+    path_ = std::filesystem::path(folder) / (L"MermaidOffice-" + Wide(NewId()) + extension);
     const HANDLE file = CreateFileW(path_.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
       nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr);
     if (file == INVALID_HANDLE_VALUE) throw std::runtime_error("Could not create the diagram image.");
@@ -22,10 +84,26 @@ public:
       throw std::runtime_error("Could not write the diagram image.");
     }
   }
-  ~TempPng() { DeleteFileW(path_.c_str()); }
+  ~TempImage() { DeleteFileW(path_.c_str()); }
   const wchar_t* Path() const { return path_.c_str(); }
 private:
   std::filesystem::path path_;
+};
+// Restore Word's application-wide flags on both success and exception paths.
+class ScopedWordFlag {
+public:
+  ScopedWordFlag(IDispatch* object, const wchar_t* name, bool value) : object_(object), name_(name) {
+    if (!object_) return;
+    previous_ = Get(object_, name_);
+    Put(object_, name_, CComVariant(value));
+  }
+  ~ScopedWordFlag() {
+    try { if (object_) Put(object_, name_, previous_); } catch (...) {}
+  }
+private:
+  CComPtr<IDispatch> object_;
+  const wchar_t* name_;
+  CComVariant previous_;
 };
 bool Contains(IDispatch* collection, IDispatch* target, const wchar_t* key) {
   const auto count = static_cast<LONG>(Number(Get(collection, L"Count")));
@@ -39,9 +117,6 @@ bool Contains(IDispatch* collection, IDispatch* target, const wchar_t* key) {
 void BestEffortDelete(IDispatch* object) noexcept {
   try { if (object) Call(object, L"Delete"); } catch (...) {}
 }
-std::wstring Tag(IDispatch* tags, const wchar_t* key) {
-  return Text(Call(tags, L"Item", {CComVariant(key)}));
-}
 }
 
 OfficeHost::OfficeHost(IDispatch* application, IDispatch* window)
@@ -54,41 +129,13 @@ OfficeHost::OfficeHost(IDispatch* application, IDispatch* window)
 }
 
 std::optional<std::string> OfficeHost::ReadSource(IDispatch* image) {
-  if (name_ != "PowerPoint") {
-    if (Text(Get(image, L"Title")) != kImageTitle) return {};
-    return DecodeSource(Utf8(Text(Get(image, L"AlternativeText"))));
-  }
-  const auto tags = Child(image, L"Tags");
-  const auto countText = Tag(tags, L"MERMAID_SOURCE_COUNT");
-  if (countText.empty()) return {};
-  try {
-    size_t parsed = 0;
-    const auto count = std::stoul(countText, &parsed);
-    if (parsed != countText.size() || !count || count > (kMaxSourceBytes * 2 + 199) / 200) return {};
-    std::vector<std::string> chunks;
-    for (unsigned long i = 0; i < count; ++i) {
-      const auto key = L"MERMAID_SOURCE_" + std::to_wstring(i);
-      chunks.push_back(Utf8(Tag(tags, key.c_str())));
-    }
-    return DecodeTags(chunks);
-  } catch (...) { return {}; }
+  if (Text(Get(image, L"Title")) != kImageTitle) return {};
+  return DecodeSource(Utf8(Text(Get(image, L"AlternativeText"))));
 }
 
 void OfficeHost::WriteSource(IDispatch* image, const std::string& source) {
   Put(image, L"Title", CComVariant(kImageTitle));
-  if (name_ != "PowerPoint") {
-    Put(image, L"AlternativeText", CComVariant(Wide(EncodeSource(source)).c_str()));
-  } else {
-    const auto tags = Child(image, L"Tags");
-    const auto chunks = EncodeTags(source);
-    for (size_t i = 0; i < chunks.size(); ++i) {
-      const auto key = L"MERMAID_SOURCE_" + std::to_wstring(i);
-      Call(tags, L"Add", {CComVariant(key.c_str()), CComVariant(Wide(chunks[i]).c_str())});
-    }
-    Call(tags, L"Add", {CComVariant(L"MERMAID_SOURCE_COUNT"),
-      CComVariant(std::to_wstring(chunks.size()).c_str())});
-    Put(image, L"AlternativeText", CComVariant(L"Mermaid diagram. Open Mermaid Editor to edit its source."));
-  }
+  Put(image, L"AlternativeText", CComVariant(Wide(EncodeSource(source)).c_str()));
   const auto readback = ReadSource(image);
   if (!readback || *readback != source) throw std::runtime_error("Office did not preserve the Mermaid source.");
 }
@@ -146,16 +193,33 @@ OfficeHost::Target OfficeHost::Inspect(bool requireActive) {
 std::string OfficeHost::Identity(const Target& view, IDispatch* image) {
   if (name_ == "Word") {
     const auto range = Child(image, L"Range");
-    const auto xml = Text(Get(range, L"WordOpenXML"));
-    static const std::wregex docPr(L"<(?:[A-Za-z0-9_]+:)?docPr\\b[^>]*\\bid=\"([^\"]+)\"");
-    std::wsmatch match;
-    const auto drawingId = std::regex_search(xml, match, docPr) ? Utf8(match[1].str()) : "range";
-    return sessionId_ + ":" + drawingId + ":" + std::to_string(static_cast<long>(Number(Get(range, L"StoryType")))) +
-      ":" + std::to_string(static_cast<long>(Number(Get(range, L"Start"))));
+    return sessionId_ + ":" + std::to_string(static_cast<long>(Number(Get(range, L"StoryType")))) +
+      ":" + std::to_string(static_cast<long>(Number(Get(range, L"Start")))) +
+      ":" + std::to_string(static_cast<long>(Number(Get(range, L"End"))));
   }
   const auto surfaceId = name_ == "Excel" ? Utf8(Text(Get(view.surface, L"CodeName")))
     : std::to_string(static_cast<long>(Number(Get(view.surface, L"SlideID"))));
   return sessionId_ + ":" + surfaceId + ":" + std::to_string(static_cast<long>(Number(Get(image, L"ID"))));
+}
+std::string OfficeHost::DescribeImage(IDispatch* image) {
+  if (!image) return "image=null";
+  try {
+    if (name_ == "Word") {
+      const auto range = Child(image, L"Range");
+      const auto xml = Text(Get(range, L"WordOpenXML"));
+      const auto drawingId = WordDrawingId(xml);
+      const auto story = static_cast<long>(Number(Get(range, L"StoryType")));
+      const auto start = static_cast<long>(Number(Get(range, L"Start")));
+      const auto end = static_cast<long>(Number(Get(range, L"End")));
+      return "identity=" + sessionId_ + ":" + std::to_string(story) + ":" + std::to_string(start) + ":" +
+        std::to_string(end) +
+        " docPr=" + drawingId + " story=" + std::to_string(story) + " start=" + std::to_string(start) +
+        " end=" + std::to_string(end);
+    }
+    return "id=" + Utf8(Text(Get(image, L"ID")));
+  } catch (...) {
+    return "image=<unavailable>";
+  }
 }
 Json OfficeHost::Selection(const Target& view) {
   if (!view.image) return nullptr;
@@ -177,28 +241,31 @@ Json OfficeHost::Dimensions(const Target& target) {
     {"marginTop", 36}, {"marginBottom", 36}};
 }
 Json OfficeHost::Capture(const Json& expected) {
+  const std::string expectedId = expected.is_null() ? "null" : expected.value("id", "<missing>");
+  TraceIdentity([&] { return "capture.begin host=" + name_ + " expectedId=" + expectedId; });
   auto target = Inspect(true);
+  TraceIdentity([&] { return "capture.inspect target=" + DescribeImage(target.image); });
   if ((expected.is_null() && target.image) || (!expected.is_null() &&
       (!target.image || expected.at("id") != target.identity || expected.at("code") != target.source))) {
+    TraceIdentity([&] { return "capture.reject reason=expected-mismatch expectedId=" + expectedId +
+      " actualId=" + target.identity; });
     throw std::runtime_error("The selected diagram changed. Select it again before updating.");
   }
-  if (target.image) {
-    for (const auto* property : {L"Width", L"Height"}) target.geometry[Utf8(property)] = Number(Get(target.image, property));
-    if (name_ != "Word") {
-      for (const auto* property : {L"Left", L"Top", L"Rotation", L"ZOrderPosition"})
-        target.geometry[Utf8(property)] = Number(Get(target.image, property));
-      target.geometry["Name"] = Utf8(Text(Get(target.image, L"Name")));
-      if (name_ == "Excel") target.geometry["Placement"] = Number(Get(target.image, L"Placement"));
-    }
+  if (target.image && name_ != "Word") {
+    for (const auto* property : {L"Left", L"Top", L"Rotation", L"ZOrderPosition"})
+      target.geometry[Utf8(property)] = Number(Get(target.image, property));
+    target.geometry["Name"] = Utf8(Text(Get(target.image, L"Name")));
+    if (name_ == "Excel") target.geometry["Placement"] = Number(Get(target.image, L"Placement"));
   }
   // A new Word diagram is inserted after the selection, never over arbitrary text.
   if (name_ == "Word") {
     if (target.image) target.range = Child(Child(target.image, L"Range"), L"Duplicate");
-    Call(target.range, L"Collapse", {CComVariant(target.image ? 1L : 0L)});
+    else Call(target.range, L"Collapse", {CComVariant(0L)});
   }
   target.created = GetTickCount64();
   const auto token = receipts_.Issue(target.created);
   targets_[token] = target;
+  TraceIdentity([&] { return "capture.accept token=" + token + " identity=" + target.identity; });
   return {{"token", token}, {"provider", "native-com"}};
 }
 void OfficeHost::Prune() {
@@ -220,16 +287,22 @@ OfficeHost::Target& OfficeHost::Resolve(const Json& params) {
   return it->second;
 }
 void OfficeHost::Validate(const Target& target) {
-  const auto collection = Child(application_, name_ == "Word" ? L"Documents" : name_ == "Excel" ? L"Workbooks" : L"Presentations");
-  if (!Contains(collection, target.document, L"FullName")) throw std::runtime_error("The target document was closed.");
+  TraceIdentity([&] { return "validate.begin target=" + DescribeImage(target.image) + " storedIdentity=" +
+    target.identity; });
+  const auto documents = Child(application_, name_ == "Word" ? L"Documents" : name_ == "Excel" ? L"Workbooks" : L"Presentations");
+  if (!Contains(documents, target.document, L"FullName")) throw std::runtime_error("The target document was closed.");
   if (name_ != "Word") {
     const auto surfaces = Child(target.document, name_ == "Excel" ? L"Worksheets" : L"Slides");
     if (!Contains(surfaces, target.surface, name_ == "Excel" ? L"CodeName" : L"SlideID"))
       throw std::runtime_error("The target worksheet or slide was deleted.");
   }
   if (target.image) {
-    if (Identity(target, target.image) != target.identity)
+    const auto currentIdentity = Identity(target, target.image);
+    if (currentIdentity != target.identity) {
+      TraceIdentity([&] { return "validate.reject reason=identity-changed storedIdentity=" + target.identity +
+        " currentIdentity=" + currentIdentity; });
       throw std::runtime_error("The original diagram moved or was replaced. Select it again before updating.");
+    }
     if (name_ == "Word") {
       const auto range = Child(target.image, L"Range");
       if (Number(Get(Child(range, L"InlineShapes"), L"Count")) != 1)
@@ -237,8 +310,10 @@ void OfficeHost::Validate(const Target& target) {
     } else if (!Contains(Child(target.surface, L"Shapes"), target.image, L"ID")) {
       throw std::runtime_error("The original diagram was removed.");
     }
-    if (ReadSource(target.image) != std::optional<std::string>(target.source))
+    if (ReadSource(target.image) != std::optional<std::string>(target.source)) {
+      TraceIdentity([] { return "validate.reject reason=source-changed"; });
       throw std::runtime_error("The original diagram was changed. Select it again before updating.");
+    }
   }
 }
 Json OfficeHost::Insert(const Json& params) {
@@ -248,30 +323,64 @@ Json OfficeHost::Insert(const Json& params) {
   receipts_.Consume(token, GetTickCount64());
   targets_.erase(token);
   const auto source = params.at("code").get<std::string>();
+  TraceIdentity([&] { return "insert.begin target=" + DescribeImage(target.image) + " storedIdentity=" + target.identity; });
   EncodeSource(source);
-  const auto bytes = DecodePng(params.at("pngBase64").get<std::string>());
-  double width = params.at("width").get<double>(), height = params.at("height").get<double>();
+  const auto format = params.value("format", std::string("png"));
+  std::vector<unsigned char> bytes;
+  if (format == "png") bytes = DecodePng(params.at("pngBase64").get<std::string>());
+  else if (format == "svg") bytes = DecodeSvg(params.at("svg").get<std::string>());
+  else throw std::runtime_error("Unsupported image format. Choose PNG or SVG.");
+  // Use the new diagram layout for both insertion and replacement.
+  const double width = params.at("width").get<double>(), height = params.at("height").get<double>();
   if (!std::isfinite(width) || !std::isfinite(height) || width <= 0 || height <= 0 || width > 10000 || height > 10000)
     throw std::runtime_error("Invalid image dimensions.");
   Validate(target);
-  if (target.image) {
-    // Reuse the user's occupied area without stretching a changed diagram ratio.
-    const double scale = std::min(target.geometry.at("Width").get<double>() / width,
-      target.geometry.at("Height").get<double>() / height);
-    width *= scale;
-    height *= scale;
-  }
-  TempPng file(bytes);
+  TraceIdentity([&] { return "insert.validated target=" + DescribeImage(target.image); });
+  TempImage file(bytes, format == "svg" ? L".svg" : L".png");
+  ScopedWordFlag screenUpdate(name_ == "Word" ? application_.p : nullptr, L"ScreenUpdating", false);
   CComPtr<IDispatch> inserted;
+  CComVariant originalWordXml;
+  LONG originalStart = 0, originalEnd = 0, originalStoryLength = 0;
+  if (name_ == "Word" && target.image) {
+    if (!SameWindow(Child(application_, L"ActiveWindow"), window_))
+      throw std::runtime_error("Return to this document window before replacing its diagram.");
+    // Save the complete picture package, including SVG/PNG data, formatting and
+    // source, before replacing the selected image in a single AddPicture call.
+    target.range = Child(Child(target.image, L"Range"), L"Duplicate");
+    originalWordXml = Get(target.range, L"WordOpenXML");
+    originalStart = static_cast<LONG>(Number(Get(target.range, L"Start")));
+    originalEnd = static_cast<LONG>(Number(Get(target.range, L"End")));
+    originalStoryLength = static_cast<LONG>(Number(Get(target.range, L"StoryLength")));
+  }
+  bool wordReplacementAttempted = false;
+  const auto rollback = [&] {
+    if (wordReplacementAttempted) {
+      // Never delete the new Word image: direct replacement already consumed the old one.
+      // Word collapses old ranges during replacement. Rebuild the affected span
+      // from the story-length change, including a partially failed AddPicture.
+      const auto lengthChange = static_cast<LONG>(Number(Get(target.range, L"StoryLength"))) - originalStoryLength;
+      Call(target.range, L"SetRange", {CComVariant(originalStart), CComVariant(originalEnd + lengthChange)});
+      Call(target.range, L"InsertXML", {originalWordXml});
+      selectionCached_ = false;
+    } else {
+      BestEffortDelete(inserted);
+    }
+  };
   try {
     if (name_ == "Word") {
-      // Reacquire the anchor after validation: a live Range may move while rendering.
       if (target.image) {
-        target.range = Child(Child(target.image, L"Range"), L"Duplicate");
-        Call(target.range, L"Collapse", {CComVariant(1L)});
+        // Passing Range to Document.InlineShapes.AddPicture can insert alongside
+        // an existing image in desktop Word. Selection.InlineShapes.AddPicture
+        // without Range replaces the selected image while screen updates are paused.
+        ScopedWordFlag replaceSelection(Child(application_, L"Options"), L"ReplaceSelection", true);
+        Call(target.range, L"Select");
+        wordReplacementAttempted = true;
+        inserted = Object(Call(Child(Child(window_, L"Selection"), L"InlineShapes"), L"AddPicture",
+          {CComVariant(file.Path()), CComVariant(false), CComVariant(true)}));
+      } else {
+        inserted = Object(Call(Child(target.document, L"InlineShapes"), L"AddPicture",
+          {CComVariant(file.Path()), CComVariant(false), CComVariant(true), CComVariant(target.range)}));
       }
-      inserted = Object(Call(Child(target.document, L"InlineShapes"), L"AddPicture",
-        {CComVariant(file.Path()), CComVariant(false), CComVariant(true), CComVariant(target.range)}));
     } else {
       const auto left = target.image ? target.geometry.at("Left").get<double>() : target.left;
       const auto top = target.image ? target.geometry.at("Top").get<double>() : target.top;
@@ -291,33 +400,116 @@ Json OfficeHost::Insert(const Json& params) {
       for (int i = 1; i < position; ++i) Call(inserted, L"ZOrder", {CComVariant(2L)});
     }
     WriteSource(inserted, source);
-    if (target.image) Call(target.image, L"Delete");
+    if (target.image && name_ != "Word") Call(target.image, L"Delete");
+  } catch (const std::exception& error) {
+    try { rollback(); }
+    catch (...) {
+      throw std::runtime_error(std::string("The diagram could not be replaced and its original content could not be restored. Check the document before retrying. ") + error.what());
+    }
+    if (format == "svg" && !inserted)
+      throw std::runtime_error(std::string("Office could not insert the SVG. Choose PNG if this Office version does not support SVG. ") + error.what());
+    throw;
   } catch (...) {
-    BestEffortDelete(inserted);
+    rollback();
     throw;
   }
   // The write is committed. Selection/name failures must NOT report a failed write.
   try {
     if (target.image && name_ != "Word")
       Put(inserted, L"Name", CComVariant(Wide(target.geometry.at("Name").get<std::string>()).c_str()));
-    if (SameWindow(Child(application_, L"ActiveWindow"), window_)) Call(inserted, L"Select");
+    if (SameWindow(Child(application_, L"ActiveWindow"), window_)) {
+      if (name_ == "Word") {
+        const auto caret = Child(Child(inserted, L"Range"), L"Duplicate");
+        Call(caret, L"Collapse", {CComVariant(0L)}); // wdCollapseEnd
+        Call(caret, L"Select");
+      } else if (name_ == "Excel") {
+        Call(Child(application_, L"ActiveCell"), L"Select");
+      } else {
+        Call(Child(window_, L"Selection"), L"Unselect");
+      }
+    }
   } catch (...) {}
   target.image = inserted;
   target.source = source;
-  try { target.identity = Identity(target, inserted); }
+  try {
+    target.identity = Identity(target, inserted);
+    TraceIdentity([&] { return "insert.success target=" + DescribeImage(inserted) + " identity=" + target.identity; });
+  }
   catch (...) { return nullptr; }
+  if (name_ == "Word") {
+    selection_ = nullptr;
+    selectionAt_ = GetTickCount64();
+    selectionCached_ = true;
+    try { selectionKey_ = SelectionKey(); }
+    catch (...) { selectionCached_ = false; }
+  }
   return Selection(target);
 }
-Json OfficeHost::Handle(const std::string& method, const Json& params) {
-  if (writing_) throw std::runtime_error("An Office update is already in progress.");
-  Prune();
-  if (method == "initialize") return {{"protocol", 1}, {"host", name_}, {"formats", {"png"}}};
-  if (method == "getSelectedImage") {
-    const auto documents = Child(application_, name_ == "Word" ? L"Documents" : name_ == "Excel" ? L"Workbooks" : L"Presentations");
-    if (Number(Get(documents, L"Count")) == 0) return nullptr;
+Json OfficeHost::SelectedImage() {
+  const auto documents = Child(application_, name_ == "Word" ? L"Documents" : name_ == "Excel" ? L"Workbooks" : L"Presentations");
+  if (Number(Get(documents, L"Count")) == 0) return nullptr;
+  if (!SameWindow(Child(application_, L"ActiveWindow"), window_))
+    throw std::runtime_error("This document window is inactive.");
+  return Selection(Inspect(true));
+}
+std::string OfficeHost::SelectionKey() {
+  const auto range = Child(Child(window_, L"Selection"), L"Range");
+  return std::to_string(static_cast<long>(Number(Get(range, L"StoryType")))) + ":" +
+    std::to_string(static_cast<long>(Number(Get(range, L"Start")))) + ":" +
+    std::to_string(static_cast<long>(Number(Get(range, L"End")))) + ":" +
+    std::to_string(static_cast<long>(Number(Get(Child(range, L"InlineShapes"), L"Count"))));
+}
+std::optional<Json> OfficeHost::RefreshSelection(bool synchronize) {
+  if (writing_) return std::nullopt;
+  try {
     if (!SameWindow(Child(application_, L"ActiveWindow"), window_))
       throw std::runtime_error("This document window is inactive.");
-    return Selection(Inspect(true));
+    const auto key = name_ == "Word" ? SelectionKey() : std::string();
+    // Word can cheaply check its range between full source reads. Other hosts
+    // inspect the picture on each native tick, including unchanged selections.
+    if (!synchronize && name_ == "Word" && selectionCached_ && key == selectionKey_ &&
+        GetTickCount64() - selectionAt_ < kSelectionMaxAgeMs) return std::nullopt;
+    const auto result = SelectedImage();
+    const bool changed = !selectionCached_ || result != selection_;
+    selection_ = result;
+    selectionKey_ = key;
+    selectionAt_ = GetTickCount64();
+    selectionCached_ = true;
+    if (changed || synchronize) return result;
+  } catch (...) {
+    // An unavailable window must not be answered from memory later.
+    selectionCached_ = false;
+  }
+  return std::nullopt;
+}
+Json OfficeHost::Handle(const std::string& method, const Json& params, bool editorFocused) {
+  if (writing_) throw std::runtime_error("An Office update is already in progress.");
+  Prune();
+  if (method == "initialize") {
+    ResetIdentityLog();
+    TraceIdentity([&] { return "initialize host=" + name_; });
+    return {{"protocol", 1}, {"host", name_}, {"formats", {"png", "svg"}}, {"draft", draft_}};
+  }
+  if (method == "saveDraft") { draft_ = ValidateDraft(params); return nullptr; }
+  if (method == "getSelectedImage") {
+    // Word answers object-model calls about a selected picture by moving the keyboard focus
+    // back to its document window, which would pull the caret out of the editor on every
+    // selection poll. While the editor is focused, answer from the snapshot that
+    // RefreshSelection keeps current while the document has the focus.
+    if (name_ == "Word" && editorFocused && selectionCached_) return selection_;
+    try {
+      const auto result = SelectedImage();
+      selection_ = result;
+      selectionAt_ = GetTickCount64();
+      selectionCached_ = true;
+      if (name_ == "Word") {
+        try { selectionKey_ = SelectionKey(); } catch (...) { selectionKey_.clear(); }
+      }
+      return result;
+    } catch (...) {
+      selectionCached_ = false;
+      throw;
+    }
   }
   if (method == "captureTarget") return Capture(params.at("expected"));
   if (method == "getPageDimensions") return Dimensions(params.contains("target") ? Resolve(params) : Inspect(true));

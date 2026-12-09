@@ -17,6 +17,8 @@ function connection(timeout = 1000) {
   return {
     bridge,
     sent,
+    notify: (result, extra = {}) =>
+      listener?.({ data: { protocol: 1, event: "selectionChanged", result, ...extra } }),
     reply: (index, result) =>
       listener?.({ data: { protocol: 1, id: sent[index].id, ok: true, result } }),
     fail: (index) =>
@@ -57,4 +59,38 @@ test("does not expose arbitrary automation methods", async () => {
   await assert.rejects(c.bridge.request("executeCom"), /Unknown/);
   assert.equal(c.sent.length, 0);
   c.bridge.dispose();
+});
+
+test("selection notifications arrive without polling or consuming a pending reply", async () => {
+  const c = connection();
+  const images = [];
+  c.bridge.subscribeSelectionChanged((image) => images.push(image));
+  const request = c.bridge.request("getSelectedImage");
+  const image = { id: "picture-b", code: "graph LR; B --> C" };
+  c.notify(image);
+  c.notify(null);
+  assert.deepEqual(images, [image, null]);
+  assert.equal(c.sent.length, 1);
+  c.reply(0, { id: "picture-a" });
+  assert.deepEqual(await request, { id: "picture-a" });
+  c.bridge.dispose();
+});
+
+test("selection subscriptions validate messages and stop after unsubscribe or disposal", () => {
+  const c = connection();
+  const images = [];
+  const unsubscribe = c.bridge.subscribeSelectionChanged((image) => images.push(image));
+  c.notify(undefined);
+  c.notify({ id: "picture", code: 42 });
+  c.notify(null, { protocol: 2 });
+  c.notify(null, { event: "unrelated" });
+  assert.deepEqual(images, []);
+  c.notify(null);
+  unsubscribe();
+  c.notify(null);
+  assert.deepEqual(images, [null]);
+  c.bridge.subscribeSelectionChanged((image) => images.push(image));
+  c.bridge.dispose();
+  c.notify(null);
+  assert.deepEqual(images, [null]);
 });

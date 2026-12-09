@@ -1,9 +1,10 @@
 {
-  "name": "mermaid-office-native",
-  "version": "0.0.1",
+  "name": "graphloom",
+  "version": "2.0.0",
+  "description": "🧵 Weave ideas into diagrams, right inside Office. Create, preview, and re-edit Mermaid diagrams in Word, Excel & PowerPoint on Windows—with source saved in your documents.",
   "repository": {
     "type": "git",
-    "url": "https://github.com/siyuhong/Mermaid-Word-AddIn.git"
+    "url": "https://github.com/siyuhong/Graphloom.git"
   },
   "license": "MIT",
   "engines": {
@@ -29,10 +30,12 @@
     "lint": "office-addin-lint check",
     "lint:fix": "office-addin-lint fix",
     "prettier": "office-addin-lint prettier",
+    "format:check": "prettier --check \"src/**/*.{ts,tsx,js,jsx}\" \"test/*.cjs\" \"webpack.config.js\"",
     "watch": "webpack --mode development --watch"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.19.1",
+    "@codemirror/commands": "^6.10.0",
     "@codemirror/lang-html": "^6.4.11",
     "@codemirror/lang-javascript": "^6.2.4",
     "@codemirror/language": "^6.11.3",

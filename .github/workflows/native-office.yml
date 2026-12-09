@@ -1,0 +1,30 @@
+name: Graphloom Native Office
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm test
+      - name: Build editor and both native architectures; run protocol tests
+        run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Graphloom-native-unsigned
+          path: |
+            native/artifacts/x86/*.dll
+            native/artifacts/x86/*.exe
+            native/artifacts/x64/*.dll
+            native/artifacts/x64/*.exe
+            native/artifacts/web/**
+            native/THIRD-PARTY-NOTICES.md

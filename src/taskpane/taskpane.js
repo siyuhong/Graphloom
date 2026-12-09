@@ -2,7 +2,7 @@
 
 import { readSvgGeometry } from "./utils/diagramUtils";
 import { getDiagramInsertLayout } from "./utils/diagramSizing";
-import { prepareSvgForRasterization } from "./utils/svgSanitizer";
+import { prepareSvgForExport } from "./utils/svgSanitizer";
 import { nativeRequest } from "./hosts/nativeBridge";
 
 // Keep PNG data binary until the final bridge message needs base64.
@@ -113,7 +113,7 @@ async function svgToBase64Png(svgContent, layout) {
 
       // Decode the SVG at the final pixel dimensions as well as drawing it
       // onto a large canvas, avoiding an intermediate low-resolution image.
-      const fixedSvgContent = prepareSvgForRasterization(svgContent, layout.rasterSize);
+      const fixedSvgContent = prepareSvgForExport(svgContent, layout.rasterSize);
 
       // Create a data URL directly from the SVG to avoid CORS issues
       const svgBase64 = btoa(unescape(encodeURIComponent(fixedSvgContent)));
@@ -140,27 +140,34 @@ export async function getSelectedMermaidImage() {
 }
 
 export async function insertDiagram(svgContent, mermaidCode, options = {}) {
-  if (options.format && options.format !== "png") {
-    throw new Error("This native Office version supports PNG insertion.");
+  const format = options.format ?? "png";
+  if (!["png", "svg"].includes(format)) {
+    throw new Error("Unsupported image format. Choose PNG or SVG.");
   }
   if (typeof svgContent !== "string" || !svgContent.includes("<svg")) {
     throw new Error("Invalid SVG content provided");
   }
   const geometry = readSvgGeometry(svgContent);
-  // Bind the document and object before asynchronous rasterization.
+  // Bind the document and object before preparing either image format.
   const target = await nativeRequest("captureTarget", {
     expected: options.expectedImage ?? null,
   });
   try {
     const page = await nativeRequest("getPageDimensions", { target });
     const layout = getDiagramInsertLayout(geometry, page, options);
-    const png = await svgToBase64Png(svgContent, layout);
+    // Keep the shared preview's vector geometry and Unicode labels intact.
+    // SVG never passes through a canvas or depends on raster pixel limits.
+    const image =
+      format === "svg"
+        ? { svg: prepareSvgForExport(svgContent, geometry) }
+        : { pngBase64: (await svgToBase64Png(svgContent, layout)).base64 };
     return await nativeRequest("insertImage", {
       target,
       code: mermaidCode,
-      pngBase64: png.base64,
-      width: png.width,
-      height: png.height,
+      format,
+      ...image,
+      width: layout.displaySize.width,
+      height: layout.displaySize.height,
     });
   } finally {
     // Release is idempotent, including after an uncertain write timeout.

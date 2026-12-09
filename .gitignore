@@ -1,13 +1,15 @@
+.vscode/
+
 # Build output
 dist/
 test/testBuild
 native/build*/
+native/artifacts
 native/.cache/
-native/artifacts/
-.serena/
 
 # Node modules folder
 node_modules/
+
+.serena/
 AGENTS.md
 GEMINI.md
-

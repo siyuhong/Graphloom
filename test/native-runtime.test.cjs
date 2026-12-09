@@ -39,10 +39,12 @@ test("browser preview never starts a document connection", async () => {
 
 test("Word, Excel and PowerPoint become ready after the native handshake", async () => {
   for (const host of ["Word", "Excel", "PowerPoint"]) {
-    const info = { protocol: 1, host, formats: ["png"] };
-    const calls = [];
-    assert.deepEqual(await runtime(true, info, calls).waitForNativeReady(), info);
-    assert.deepEqual(calls, ["initialize"]);
+    for (const formats of [["png"], ["png", "svg"]]) {
+      const info = { protocol: 1, host, formats };
+      const calls = [];
+      assert.deepEqual(await runtime(true, info, calls).waitForNativeReady(), info);
+      assert.deepEqual(calls, ["initialize"]);
+    }
   }
 });
 
